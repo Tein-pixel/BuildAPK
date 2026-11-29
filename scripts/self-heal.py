@@ -53,12 +53,15 @@ def fix_wrapper(root: Path) -> None:
             old = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        updated = re.sub(r"distributionUrl=http://", "distributionUrl=https://", old)
+        updated = re.sub(
+            r"(?m)^(distributionUrl=)http(\\?)://",
+            lambda match: match.group(1) + "https" + match.group(2) + "://",
+            old,
+        )
         if wrapper_target and wrapper_path_text and str(path.resolve()) == str(Path(wrapper_path_text).resolve()):
-            escaped = re.escape(wrapper_target)
             updated = re.sub(
-                r"(distributionUrl=.*?/gradle-)\d+(?:\.\d+){1,3}(-(?:bin|all)\.zip)",
-                lambda m: m.group(1) + wrapper_target + m.group(2),
+                r"(?m)^(distributionUrl=.*?/gradle-)\\d+(?:\\.\\d+){1,3}(-(?:bin|all)\\.zip)$",
+                lambda match: match.group(1) + wrapper_target + match.group(2),
                 updated,
                 count=1,
             )
