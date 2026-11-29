@@ -431,7 +431,9 @@ async function refreshRuns(showLoading=false){
   }
   if(!tracked&&trackedRunId!==null)tracked=items.find(x=>x.id===trackedRunId)||null;
   if(!tracked&&!pendingBuild){
-   tracked=items.find(x=>x.status!=="completed")||items[0]||null;
+   // Only attach the progress panel to a live run. Completed runs belong in Build history;
+   // after a page reload they must not reappear as a fresh SUCCESS/FAILED banner.
+   tracked=items.find(x=>x.status!=="completed")||null;
    if(tracked)trackedRunId=tracked.id;
   }
   if(tracked){
