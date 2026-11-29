@@ -2,6 +2,8 @@
 
 Build Android APKs from supported source projects with GitHub Actions. You can use it entirely from a phone: add a project ZIP to this repository, let the upload trigger a build, or run the workflow manually.
 
+**Repository visibility:** this repository is currently public. ZIP files committed under `incoming/` or `dashboard-inputs/` are public repository contents. Do not upload private source code, API keys, signing credentials, passwords, or personal data through the dashboard until uploads use private storage.
+
 ## Supported builders
 
 | Input / project | Output | How it works |
@@ -92,8 +94,11 @@ Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{at
 ```
 .github/workflows/build-apk.yml
 scripts/prepare-project.py
+scripts/detect-toolchain.py
+scripts/self-heal.py
 scripts/build-apk.sh
 scripts/auto-repair.py
+scripts/diagnose-build.py
 templates/webview/
 incoming/
 output/                  # generated in CI; not committed
