@@ -41,7 +41,7 @@ The automatic upload trigger is configured for ZIP files inside `incoming/`.
 
 ## AI Auto Repair
 
-After the first build fails, BuildAPK can send a redacted build-log excerpt and a limited source snapshot to an AI provider. It tries the configured providers in this order:
+AI repair runs only after `scripts/build-apk.sh` fails for a project with a local source folder. It is not used in `web-url` mode and cannot repair failures that happen earlier in the workflow, such as project detection or Android SDK / Gradle setup. When eligible, BuildAPK sends a redacted build-log excerpt and a limited source snapshot to the configured providers in this order:
 
 1. Google Gemini (`GEMINI_API_KEY`, default model `gemini-3.5-flash`)
 2. Groq (`GROQ_API_KEY`, default model `openai/gpt-oss-120b`)
