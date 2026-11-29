@@ -151,27 +151,136 @@ const $=id=>document.getElementById(id),headers=()=>({Authorization:"Bearer "+to
 async function gh(path,opts={}){const r=await fetch(API+path,{...opts,headers:{...headers(),...(opts.headers||{})}});if(!r.ok){let m="GitHub API error "+r.status;try{m=(await r.json()).message||m}catch{}throw Error(m)}return r.status===204?null:r.json()}
 function setConnected(v){$("authPanel").classList.toggle("hidden",v);$("workspace").classList.toggle("hidden",!v)}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-let pollTimer=null,refreshing=false,hasActiveRuns=false,forceFastPollingUntil=0;
-let latestSeenRunId=null,trackedRunId=null,pendingBuild=false,pendingBuildAt=0;const knownRunIds=new Set();
+let pollTimer=null,refreshing=false,hasActiveRuns=false,forceFastPollingUntil=0,pollingPaused=false;
+let latestSeenRunId=null,trackedRunId=null,pendingBuild=false,pendingBuildAt=0;
+const knownRunIds=new Set();
 const artifactCache=new Map();
-const jobsCache=new Map();
-async function getRunJobs(run){if(jobsCache.has(run.id))return jobsCache.get(run.id);const p=gh("/repos/"+OWNER+"/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=100").then(x=>x.jobs||[]);jobsCache.set(run.id,p);return p;}
+let jobsCache=new Map();
+let activityEntries=[];
+let lastActivityKey="";
+let lastLoggedStep="";
+const TOKEN_STORAGE_KEY="buildapk_github_pat_v1";
+
+async function getRunJobs(run){
+ if(jobsCache.has(run.id))return jobsCache.get(run.id);
+ const promise=gh("/repos/"+OWNER+"/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=100").then(x=>x.jobs||[]);
+ jobsCache.set(run.id,promise);
+ return promise;
+}
+function addBuildActivity(message){
+ const line="["+new Date().toLocaleTimeString("id-ID")+"] "+message;
+ activityEntries.push(line);
+ if(activityEntries.length>100)activityEntries=activityEntries.slice(-100);
+ const log=$("activityLog");
+ if(log){log.textContent=activityEntries.join("\n");log.scrollTop=log.scrollHeight;}
+}
+function resetBuildActivity(message){
+ activityEntries=[];
+ lastActivityKey="";
+ lastLoggedStep="";
+ if($("activityLog"))$("activityLog").textContent="";
+ if(message)addBuildActivity(message);
+}
 function showLiveStatus(kind,title,message,runLabel="",runId="",step=""){
  const box=$("liveStatus");if(!box)return;
  box.classList.remove("hidden","running","success","failure","idle");
- box.classList.add(kind);$("liveStatusTitle").textContent=title;
+ box.classList.add(kind);
+ $("liveStatusTitle").textContent=title;
  $("liveStatusMessage").textContent=message;
  $("liveStatusRun").textContent=runLabel;
  $("liveStatusStep").textContent=step||"Status diterima dari GitHub Actions.";
  $("liveStatusId").textContent=runId?"RUN ID · "+runId:"";
+ $("progressStatus").textContent=title.replace("BUILD ","");
 }
 function hideLiveStatus(){const box=$("liveStatus");if(box)box.classList.add("hidden")}
 function schedulePoll(){
- clearTimeout(pollTimer);if(!token)return;
+ clearTimeout(pollTimer);
+ if(!token||pollingPaused)return;
  const fast=hasActiveRuns||pendingBuild||Date.now()<forceFastPollingUntil;
  pollTimer=setTimeout(()=>refreshRuns(false),fast?5000:30000);
 }
-const TOKEN_STORAGE_KEY="buildapk_github_pat_v1";
+function formatElapsed(run){
+ const startValue=run.run_started_at||run.created_at;
+ const endValue=run.status==="completed"?(run.updated_at||Date.now()):Date.now();
+ const seconds=Math.max(0,Math.floor((new Date(endValue).getTime()-new Date(startValue).getTime())/1000));
+ const minutes=Math.floor(seconds/60);
+ const remainder=seconds%60;
+ return minutes+":"+String(remainder).padStart(2,"0");
+}
+function stepPresentation(step){
+ if(step.status==="completed"){
+  if(step.conclusion==="success")return {icon:"✓",state:"SUCCESS",kind:"success"};
+  if(step.conclusion==="failure")return {icon:"✕",state:"FAILED",kind:"failure"};
+  if(step.conclusion==="skipped")return {icon:"–",state:"SKIPPED",kind:"skipped"};
+  if(step.conclusion==="cancelled")return {icon:"Ⅱ",state:"CANCELLED",kind:"skipped"};
+  return {icon:"✓",state:String(step.conclusion||"DONE").toUpperCase(),kind:"success"};
+ }
+ if(step.status==="in_progress")return {icon:"◌",state:"RUNNING",kind:"current"};
+ if(step.status==="queued")return {icon:"·",state:"QUEUED",kind:"queued"};
+ return {icon:"·",state:"WAITING",kind:"queued"};
+}
+function renderProgressDetails(run,jobs){
+ $("progressRunId").textContent=String(run.id);
+ $("progressElapsed").textContent=formatElapsed(run);
+ const job=(jobs||[]).find(x=>x.status==="in_progress")||(jobs||[])[0];
+ const steps=job&&Array.isArray(job.steps)?job.steps:[];
+ const activeStep=steps.find(x=>x.status==="in_progress");
+ const completedCount=steps.filter(x=>x.status==="completed").length;
+ let percent=0;
+ if(run.status==="completed")percent=100;
+ else if(run.status==="in_progress"&&steps.length){
+  percent=Math.min(99,Math.round(((completedCount+(activeStep?0.5:0))/steps.length)*100));
+ }
+ $("runProgressBar").style.width=percent+"%";
+ $("progressPercent").textContent=percent+"%";
+ let caption="Menunggu GitHub runner.";
+ if(activeStep)caption="Sedang berjalan · "+(stepNames[activeStep.name]||activeStep.name);
+ else if(run.status==="completed")caption="Workflow selesai.";
+ else if(run.status==="queued")caption="Antrean GitHub Actions.";
+ else if(steps.length)caption="Menyiapkan langkah build.";
+ $("progressCaption").textContent=caption;
+
+ if(steps.length){
+  $("runSteps").innerHTML=steps.map(step=>{
+   const shown=stepPresentation(step);
+   const name=stepNames[step.name]||step.name;
+   return '<div class="step-item '+shown.kind+'"><span class="step-icon">'+shown.icon+'</span><span class="step-name">'+esc(name)+'</span><span class="step-state">'+shown.state+'</span></div>';
+  }).join("");
+ }else{
+  $("runSteps").innerHTML='<div class="step-empty">'+(run.status==="queued"?"Menunggu runner GitHub untuk memulai job.":"GitHub belum mengirim detail langkah job.")+'</div>';
+ }
+ if(run.status==="completed"){
+  $("stopPolling").disabled=true;
+  $("stopPolling").textContent="Polling selesai";
+ }else{
+  $("stopPolling").disabled=false;
+  $("stopPolling").textContent=pollingPaused?"Resume polling":"Stop polling";
+ }
+ const stepKey=run.id+"|"+(activeStep?activeStep.name:run.status);
+ if(stepKey!==lastLoggedStep){
+  lastLoggedStep=stepKey;
+  if(activeStep)addBuildActivity("Tahap aktif: "+(stepNames[activeStep.name]||activeStep.name));
+  else if(run.status==="queued")addBuildActivity("Run menunggu runner GitHub Actions.");
+ }
+}
+$("stopPolling").onclick=()=>{
+ pollingPaused=!pollingPaused;
+ if(pollingPaused){
+  clearTimeout(pollTimer);
+  $("stopPolling").textContent="Resume polling";
+  addBuildActivity("Polling dihentikan. Proses build di GitHub tetap berjalan.");
+  $("runUpdate").textContent="Polling dijeda · Build tetap berjalan di GitHub.";
+ }else{
+  $("stopPolling").textContent="Stop polling";
+  addBuildActivity("Polling dilanjutkan.");
+  refreshRuns(true);
+ }
+};
+$("connect").onclick=async()=>{
+ const value=$("token").value.trim();
+ if(!value){$("authStatus").textContent="Masukkan GitHub token terlebih dahulu.";return}
+ await verifyAndConnect(value,true);
+};
 async function verifyAndConnect(value,save=true){
  token=value;$("connect").disabled=true;$("authStatus").textContent="Memeriksa token dan akses repository…";
  try{
@@ -191,11 +300,6 @@ async function verifyAndConnect(value,save=true){
   return false;
  }finally{$("connect").disabled=false}
 }
-$("connect").onclick=async()=>{
- const value=$("token").value.trim();
- if(!value){$("authStatus").textContent="Masukkan GitHub token terlebih dahulu.";return}
- await verifyAndConnect(value,true);
-};
 async function restoreSavedToken(){
  let saved="";
  try{saved=localStorage.getItem(TOKEN_STORAGE_KEY)||""}catch{}
@@ -208,16 +312,34 @@ async function restoreSavedToken(){
   $("savedTokenHint").textContent="Token tersimpan tidak valid atau izinnya berubah. Masukkan token baru.";
  }
 }
-
-$("disconnect").onclick=()=>{clearTimeout(pollTimer);token="";try{localStorage.removeItem(TOKEN_STORAGE_KEY)}catch{}$("savedTokenHint").textContent="Token lokal dihapus. Masukkan token lagi untuk menghubungkan.";setConnected(false);$("runs").innerHTML="";$("statRuns").textContent="—";$("statSuccess").textContent="—";$("statActive").textContent="—";$("runUpdate").textContent="Pemantauan dihentikan.";pendingBuild=false;hideLiveStatus()};
+$("disconnect").onclick=()=>{
+ clearTimeout(pollTimer);token="";
+ try{localStorage.removeItem(TOKEN_STORAGE_KEY)}catch{}
+ $("savedTokenHint").textContent="Token lokal dihapus. Masukkan token lagi untuk menghubungkan.";
+ setConnected(false);$("runs").innerHTML="";
+ $("statRuns").textContent="—";$("statSuccess").textContent="—";$("statActive").textContent="—";
+ $("runUpdate").textContent="Pemantauan dihentikan.";pendingBuild=false;hideLiveStatus();
+};
 let lastRepairChoice="enabled";
-$("source").onchange=()=>{const u=$("source").value==="url";$("zipFields").classList.toggle("hidden",u);$("urlFields").classList.toggle("hidden",!u);$("repair").disabled=u;if(u){lastRepairChoice=$("repair").value==="disabled"?lastRepairChoice:$("repair").value;$("repair").value="disabled";$("repairHint").textContent="Tidak tersedia untuk Website URL."}else{$("repair").value=lastRepairChoice;$("repairHint").textContent="Memperbaiki error build source ZIP."}};
+$("source").onchange=()=>{
+ const u=$("source").value==="url";
+ $("zipFields").classList.toggle("hidden",u);$("urlFields").classList.toggle("hidden",!u);
+ $("repair").disabled=u;
+ if(u){lastRepairChoice=$("repair").value==="disabled"?lastRepairChoice:$("repair").value;$("repair").value="disabled";$("repairHint").textContent="Tidak tersedia untuk Website URL."}
+ else{$("repair").value=lastRepairChoice;$("repairHint").textContent="Memperbaiki error build source ZIP."}
+};
 $("repair").onchange=()=>{if(!$("repair").disabled)lastRepairChoice=$("repair").value};
 $("source").onchange();
 $("zip").onchange=()=>{$("fileName").textContent=$("zip").files[0]?.name||"Belum ada file dipilih"};
-function toBase64(buf){let binary="";const bytes=new Uint8Array(buf);for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary)}
+function toBase64(buf){
+ let binary="";const bytes=new Uint8Array(buf);
+ for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+ return btoa(binary);
+}
 $("start").onclick=async()=>{
  if(busy)return;busy=true;$("start").disabled=true;
+ pollingPaused=false;$("stopPolling").textContent="Stop polling";
+ resetBuildActivity("Build dimulai dari BuildAPK Studio.");
  $("buildStatus").textContent="Menyiapkan project…";
  showLiveStatus("running","PREPARING BUILD","Menyiapkan project untuk GitHub Actions.","","","Status: persiapan project.");
  try{
@@ -229,46 +351,60 @@ $("start").onclick=async()=>{
    const safe=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");projectPath+="/"+Date.now()+"-"+safe;
    $("buildStatus").textContent="Mengunggah ZIP…";
    showLiveStatus("running","UPLOADING SOURCE","Mengirim ZIP ke repository BuildAPK.","","","Status: mengunggah source ZIP.");
+   addBuildActivity("Mengunggah source ZIP: "+file.name);
    await gh("/repos/"+OWNER+"/"+REPO+"/contents/"+projectPath,{method:"PUT",body:JSON.stringify({message:"Upload project via BuildAPK Studio",content:toBase64(await file.arrayBuffer()),branch:"main"})});
+   addBuildActivity("ZIP tersimpan pada repository input.");
    projectType=source==="web"?"web":"auto";
   }else{
    webUrl=$("weburl").value.trim();if(!/^https:\/\//i.test(webUrl))throw Error("Masukkan URL HTTPS yang valid.");
    projectType="web-url";projectPath="dashboard-inputs";
+   addBuildActivity("Website HTTPS dipilih: "+webUrl);
   }
   const inputs={project_path:projectPath,project_type:projectType,app_name:$("appname").value.trim()||"BuildAPK App",application_id:$("appid").value.trim()||"com.tein.buildapk.generated",web_url:webUrl,web_output_dir:$("outdir").value.trim(),build_mode:$("mode").value,ai_auto_repair:$("repair").value};
   trackedRunId=null;pendingBuild=true;pendingBuildAt=Date.now();forceFastPollingUntil=Date.now()+180000;
   $("buildStatus").textContent="Memicu GitHub Actions…";
   showLiveStatus("running","BUILD QUEUED","Permintaan dikirim. Menunggu GitHub membuat run…","","","Status: antrean GitHub Actions.");
+  addBuildActivity("Mengirim permintaan workflow_dispatch ke GitHub Actions.");
   await gh("/repos/"+OWNER+"/"+REPO+"/actions/workflows/"+WORKFLOW+"/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs})});
   $("buildStatus").textContent="Build diterima GitHub. Menunggu status…";
+  addBuildActivity("GitHub menerima perintah build.");
   await refreshRuns(true);
  }catch(e){
   pendingBuild=false;$("buildStatus").textContent="Gagal: "+e.message;
   showLiveStatus("failure","GAGAL MEMULAI BUILD",e.message);
+  addBuildActivity("ERROR: "+e.message);
  }finally{busy=false;$("start").disabled=false;schedulePoll()}
 };
-const stepNames={"Checkout repository":"Mengambil source","Validate workflow helper scripts":"Memeriksa script build","Prepare source and detect project type":"Mendeteksi project","Set up Java 17":"Menyiapkan Java 17","Set up Android SDK":"Menyiapkan Android SDK","Set up Node.js":"Menyiapkan Node.js","Set up Flutter":"Menyiapkan Flutter","Set up Gradle":"Menyiapkan Gradle","Build APK with AI Auto Repair":"Mengompilasi APK","Upload build diagnostics":"Mengunggah log","Upload APK artifacts":"Mengunggah APK"};
-function elapsedLabel(run){const start=new Date(run.run_started_at||run.created_at).getTime();const end=run.status==="completed"?new Date(run.updated_at||Date.now()).getTime():Date.now();let sec=Math.max(0,Math.floor((end-start)/1000));const m=Math.floor(sec/60),s=sec%60;return (run.status==="queued"?"Antre · ":"Berjalan · ")+(m?m+" m ":"")+s+" dtk"}
+const stepNames={"Set up job":"Menyiapkan runner","Initialize containers":"Menyiapkan container","Checkout repository":"Mengambil source dari GitHub","Validate workflow helper scripts":"Memeriksa script build","Prepare source and detect project type":"Mendeteksi jenis project","Set up Java 17":"Menyiapkan Java 17","Set up Android SDK":"Menyiapkan Android SDK","Set up Node.js":"Menyiapkan Node.js","Set up Flutter":"Menyiapkan Flutter","Set up Gradle":"Menyiapkan Gradle","Build APK with AI Auto Repair":"Mengompilasi APK / AI Auto Repair","Upload build diagnostics":"Mengunggah diagnostic log","Upload APK artifacts":"Mengunggah APK"};
+function elapsedLabel(run){return formatElapsed(run);}
 async function getArtifacts(run){
  if(artifactCache.has(run.id))return artifactCache.get(run.id);
  const promise=gh("/repos/"+OWNER+"/"+REPO+"/actions/runs/"+run.id+"/artifacts").then(x=>x.artifacts||[]).catch(()=>[]);
  artifactCache.set(run.id,promise);return promise;
 }
 async function refreshRuns(showLoading=false){
- if(!token)return;if(refreshing){schedulePoll();return}refreshing=true;
+ if(!token)return;
+ if(refreshing){schedulePoll();return}
+ refreshing=true;jobsCache=new Map();
  if(showLoading&&!$("runs").children.length)$("runs").innerHTML='<p class="hint">Memuat build…</p>';
  try{
   const data=await gh("/repos/"+OWNER+"/"+REPO+"/actions/workflows/"+WORKFLOW+"/runs?per_page=10");
-  const items=data.workflow_runs||[];latestSeenRunId=items[0]?.id||latestSeenRunId;
+  const items=data.workflow_runs||[];
+  const previousLatest=latestSeenRunId;
+  latestSeenRunId=items[0]?.id||latestSeenRunId;
+  if(!pendingBuild&&items[0]&&previousLatest&&items[0].id!==previousLatest&&trackedRunId!==items[0].id){
+   trackedRunId=items[0].id;
+   addBuildActivity("Run baru terdeteksi dari GitHub: Build #"+items[0].run_number+".");
+  }
   hasActiveRuns=items.some(x=>x.status!=="completed");
   $("statRuns").textContent=items.length;
   $("statSuccess").textContent=items.filter(x=>x.status==="completed"&&x.conclusion==="success").length;
   $("statActive").textContent=items.filter(x=>x.status!=="completed").length;
-  $("runUpdate").innerHTML='<span class="live-dot"></span>'+ (hasActiveRuns||pendingBuild?"Auto-check 5 dtk":"Auto-check 30 dtk")+' · '+new Date().toLocaleTimeString("id-ID");
+  $("runUpdate").innerHTML='<span class="live-dot"></span>'+(pollingPaused?"Polling dijeda":(hasActiveRuns||pendingBuild?"Auto-check 5 dtk":"Auto-check 30 dtk"))+" · "+new Date().toLocaleTimeString("id-ID");
   if(!items.length){
    $("runs").innerHTML='<p class="hint">Belum ada build.</p>';
    if(pendingBuild){
-    if(Date.now()-pendingBuildAt>180000){pendingBuild=false;showLiveStatus("failure","STATUS BELUM DITERIMA","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.")}
+    if(Date.now()-pendingBuildAt>180000){pendingBuild=false;showLiveStatus("failure","BUILD STATUS NOT FOUND","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.");addBuildActivity("Tidak menemukan workflow run dalam 3 menit.")}
     else showLiveStatus("running","BUILD QUEUED","Permintaan diterima. Menunggu GitHub Actions membuat run…","","","Status: antrean GitHub Actions.");
    }
    return;
@@ -276,12 +412,15 @@ async function refreshRuns(showLoading=false){
   let tracked=null;
   if(pendingBuild){
    tracked=items.find(x=>!knownRunIds.has(x.id)&&new Date(x.created_at).getTime()>=pendingBuildAt-30000)||null;
-   if(tracked){pendingBuild=false;trackedRunId=tracked.id}
-   else if(Date.now()-pendingBuildAt>180000){
+   if(tracked){
+    pendingBuild=false;trackedRunId=tracked.id;
+    addBuildActivity("Run terdaftar: Build #"+tracked.run_number+" · ID "+tracked.id+".");
+   }else if(Date.now()-pendingBuildAt>180000){
     pendingBuild=false;
-    showLiveStatus("failure","BUILD STATUS NOT FOUND","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.","","","Status tidak ditemukan.");
+    showLiveStatus("failure","BUILD STATUS NOT FOUND","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.");
+    addBuildActivity("GitHub belum menampilkan run baru setelah 3 menit.");
    }else{
-    showLiveStatus("running","BUILD QUEUED","Menunggu GitHub Actions membuat run…","","","Status: antrean GitHub Actions.");
+    showLiveStatus("running","BUILD QUEUED","Menunggu GitHub Actions menampilkan run…","","","Status: antrean GitHub Actions.");
    }
   }
   if(!tracked&&trackedRunId!==null)tracked=items.find(x=>x.id===trackedRunId)||null;
@@ -290,41 +429,47 @@ async function refreshRuns(showLoading=false){
    if(tracked)trackedRunId=tracked.id;
   }
   if(tracked){
-   const state=tracked.status==="completed"?(tracked.conclusion||"completed"):tracked.status;
    const label="Build #"+tracked.run_number;
-   let activeStep="";
+   const state=tracked.status==="completed"?(tracked.conclusion||"completed"):tracked.status;
+   let jobs=[];
    if(tracked.status!=="completed"){
-    try{
-     const jobs=await getRunJobs(tracked);
-     const activeJob=jobs.find(j=>j.status==="in_progress")||jobs.find(j=>j.status==="queued");
-     if(activeJob){
-      const step=(activeJob.steps||[]).find(x=>x.status==="in_progress")||(activeJob.steps||[]).find(x=>x.status==="queued");
-      activeStep=step?(stepNames[step.name]||step.name):(activeJob.status==="queued"?"Menunggu runner GitHub":"Job sedang berjalan");
-     }else activeStep="Menyiapkan job GitHub Actions";
-    }catch{activeStep="Tahap build sedang dimuat";}
+    try{jobs=await getRunJobs(tracked)}catch(e){addBuildActivity("Gagal mengambil detail job: "+e.message)}
+   }else{
+    try{jobs=await getRunJobs(tracked)}catch{}
    }
+   const job=jobs.find(x=>x.status==="in_progress")||jobs.find(x=>x.status==="queued")||jobs[0];
+   const activeStep=job&&Array.isArray(job.steps)?job.steps.find(x=>x.status==="in_progress"):null;
+   const activeName=activeStep?(stepNames[activeStep.name]||activeStep.name):(tracked.status==="queued"?"Menunggu runner GitHub":"");
+   renderProgressDetails(tracked,jobs);
    if(state==="success"){
-    showLiveStatus("success","BUILD SUCCESS",label+" selesai. APK siap diunduh dari Build history.",label,tracked.id,"Selesai · seluruh langkah workflow berhasil.");
+    showLiveStatus("success","BUILD SUCCESS",label+" selesai. APK siap diunduh dari Build history.",label,tracked.id,"Selesai · semua langkah workflow berhasil.");
     $("buildStatus").textContent=label+" berhasil. APK siap diunduh.";
+    if(lastActivityKey!==tracked.id+"|success"){addBuildActivity(label+" selesai dengan SUCCESS.");lastActivityKey=tracked.id+"|success";}
    }else if(["failure","timed_out","cancelled","action_required","startup_failure"].includes(state)){
     showLiveStatus("failure","BUILD FAILED",label+" gagal. Buka workflow untuk melihat penyebabnya.",label,tracked.id,"Build gagal · periksa diagnostic log.");
     $("buildStatus").textContent=label+" gagal. Periksa diagnostic log.";
+    if(lastActivityKey!==tracked.id+"|"+state){addBuildActivity(label+" selesai dengan status "+state.toUpperCase()+".");lastActivityKey=tracked.id+"|"+state;}
    }else if(["queued","requested","waiting","pending"].includes(state)){
     showLiveStatus("running","BUILD QUEUED",label+" sedang menunggu runner GitHub.",label,tracked.id,"Status: antrean GitHub Actions.");
    }else{
-    showLiveStatus("running","BUILD IN PROGRESS",label+" sedang diproses oleh GitHub Actions.",label,tracked.id,"Tahap sekarang · "+activeStep);
+    showLiveStatus("running","BUILD IN PROGRESS",label+" sedang diproses oleh GitHub Actions.",label,tracked.id,"Tahap sekarang · "+(activeName||"Workflow sedang berjalan")+".");
    }
   }else if(!pendingBuild){
    showLiveStatus("idle","READY","Upload ZIP atau masukkan website URL, lalu tekan Start APK Build.","","","Belum ada build aktif.");
+   $("progressStatus").textContent="READY";$("progressRunId").textContent="—";$("progressElapsed").textContent="0:00";
+   $("runProgressBar").style.width="0%";$("progressPercent").textContent="0%";
+   $("progressCaption").textContent="Menunggu build dimulai.";
+   $("runSteps").innerHTML='<div class="step-empty">Langkah build akan muncul di sini.</div>';
   }
   const rows=await Promise.all(items.map(async run=>{
    let arts=[];if(run.status==="completed")arts=await getArtifacts(run);
    let progress="";
    if(run.status!=="completed"){
     try{
-     const jobs=await getRunJobs(run);const active=jobs.find(j=>j.status==="in_progress")||jobs.find(j=>j.status==="queued");
-     if(active){const step=(active.steps||[]).find(x=>x.status==="in_progress")||(active.steps||[]).find(x=>x.status==="queued");progress=step?(stepNames[step.name]||step.name):active.status==="queued"?"Menunggu runner GitHub":"Workflow sedang berjalan"}
-     else progress=run.status==="queued"?"Menunggu runner GitHub":"Menyiapkan job";
+     const jobs=await getRunJobs(run);
+     const active=jobs.find(j=>j.status==="in_progress")||jobs.find(j=>j.status==="queued");
+     const step=active&&Array.isArray(active.steps)?active.steps.find(x=>x.status==="in_progress")||(active.steps||[]).find(x=>x.status==="queued"):null;
+     progress=step?(stepNames[step.name]||step.name):active&&active.status==="queued"?"Menunggu runner GitHub":"Workflow sedang berjalan";
     }catch{progress="Build sedang berjalan"}
    }
    return{run,arts,progress};
@@ -343,10 +488,11 @@ async function refreshRuns(showLoading=false){
   $("runs").innerHTML='<p class="hint">Gagal memuat build: '+esc(e.message)+'</p>';
   $("runUpdate").textContent="Gagal memuat status: "+e.message;
   if(pendingBuild)showLiveStatus("failure","GAGAL MEMBACA STATUS",e.message);
+  addBuildActivity("Gagal memuat status: "+e.message);
  }finally{refreshing=false;schedulePoll()}
 }
 $("refresh").onclick=()=>refreshRuns(true);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&token)refreshRuns(true)});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&token&&!pollingPaused)refreshRuns(true)});
 async function downloadArtifact(id,btn){btn.disabled=true;btn.textContent="Downloading…";try{const r=await fetch(API+"/repos/"+OWNER+"/"+REPO+"/actions/artifacts/"+id+"/zip",{headers:headers()});if(!r.ok)throw Error("Download gagal ("+r.status+").");const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="BuildAPK-artifact-"+id+".zip";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){alert(e.message)}finally{btn.disabled=false;btn.textContent="↓ Unduh artifact"}}
 window.addEventListener("load",()=>{restoreSavedToken()});
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
