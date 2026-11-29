@@ -60,7 +60,7 @@ def fix_wrapper(root: Path) -> None:
         )
         if wrapper_target and wrapper_path_text and str(path.resolve()) == str(Path(wrapper_path_text).resolve()):
             updated = re.sub(
-                r"(?m)^(distributionUrl=.*?/gradle-)\\d+(?:\\.\\d+){1,3}(-(?:bin|all)\\.zip)$",
+                r"(?m)^(distributionUrl=.*?/gradle-)\d+(?:\.\d+){1,3}(-(?:bin|all)\.zip)$",
                 lambda match: match.group(1) + wrapper_target + match.group(2),
                 updated,
                 count=1,
