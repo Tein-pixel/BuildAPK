@@ -66,6 +66,33 @@ select option{background:#17181b;color:#fff}
 
 .target-chip{min-height:44px;padding:11px 13px;border:1px solid rgba(255,255,255,.18);border-radius:12px;background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.035));display:flex;align-items:center;justify-content:space-between;gap:8px}
 .target-chip b{font-size:13px;color:#f7f7f8}.target-chip small{font-size:10px;color:#b7b8bd}
+
+.progress-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:13px}
+.progress-stat{min-width:0;padding:11px 10px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.035));box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+.progress-stat small{display:block;color:#b9bac0;font-size:9px;letter-spacing:.8px;margin-bottom:6px}
+.progress-stat b{display:block;color:#f6f6f7;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.progress-track{height:9px;margin-top:14px;border-radius:99px;overflow:hidden;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.12)}
+.progress-fill{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#fff,#c9cacf);box-shadow:0 0 14px rgba(255,255,255,.22);transition:width .35s ease}
+.progress-caption{display:flex;justify-content:space-between;gap:12px;margin:7px 1px 12px;color:#c8c9cd;font-size:10px}
+.progress-caption b{color:#fff;font-size:11px}
+.step-list{display:grid;gap:6px}
+.step-item{display:grid;grid-template-columns:19px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 9px;border:1px solid rgba(255,255,255,.09);border-radius:10px;background:rgba(255,255,255,.035);font-size:11px}
+.step-item.current{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.09)}
+.step-icon{font-size:13px;text-align:center}
+.step-name{color:#e9e9eb;overflow-wrap:anywhere}
+.step-state{color:#aeb0b5;font-size:9px;text-transform:uppercase;white-space:nowrap}
+.step-item.success .step-icon,.step-item.success .step-state{color:#91e7ba}
+.step-item.failure .step-icon,.step-item.failure .step-state{color:#ff9ba2}
+.step-item.skipped .step-icon,.step-item.skipped .step-state{color:#aeb0b5}
+.step-empty{padding:12px;color:#b9bac0;font-size:11px}
+.activity-details{margin-top:13px;border-top:1px solid rgba(255,255,255,.1);padding-top:11px}
+.activity-details summary{font-size:11px;color:#ededee;cursor:pointer}
+.activity-log{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:rgba(0,0,0,.26);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:#c4c5ca;font:10px/1.55 ui-monospace,SFMono-Regular,monospace}
+.poll-controls{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:11px}
+.poll-controls small{color:#aeb0b5;font-size:9px;line-height:1.4}
+#progressPanel .live-status{margin-bottom:0}
+@media(max-width:380px){.progress-stats{gap:5px}.progress-stat{padding:9px 7px}.progress-stat b{font-size:11px}.step-item{grid-template-columns:17px minmax(0,1fr) auto;padding:7px 6px}}
+
 </style>
 </head>
 <body><main class="shell">
@@ -83,7 +110,7 @@ select option{background:#17181b;color:#fff}
 <div id="urlFields" class="hidden"><label class="field"><span>Website URL</span><input class="input" id="weburl" type="url" placeholder="https://example.com"></label><p class="hint">APK WebView · Website memerlukan internet.</p></div>
 <label class="field"><span>Application name</span><input class="input" id="appname" maxlength="48" value="BuildAPK App"></label>
 <label class="field"><span>Application ID</span><input class="input" id="appid" maxlength="120" value="com.tein.buildapk.generated"></label>
-<div class="grid"><label class="field"><span>Build variant</span><select id="mode"><option value="debug">Debug · testing</option><option value="release">Release · signing required</option></select></label><label class="field"><span>AI Auto Repair</span><select id="repair"><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><small class="hint" id="repairHint"></small></label></div>
+<div class="grid"><label class="field"><span>Build variant</span><select id="mode"><option value="auto" selected>Auto · Debug → Release</option><option value="debug">Debug · testing</option><option value="release">Release · signing required</option></select></label><label class="field"><span>AI Auto Repair</span><select id="repair"><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><small class="hint" id="repairHint"></small></label></div>
 <label class="field"><span>Web output directory (optional)</span><input class="input" id="outdir" placeholder="dist"></label>
 <button class="btn primary full" id="start">✦ &nbsp;Start APK Build</button><div class="statusline" id="buildStatus" aria-live="polite"></div>
 </section>
@@ -92,12 +119,25 @@ select option{background:#17181b;color:#fff}
 <div>
 <section class="panel" id="progressPanel">
  <div class="section-head"><span class="step-number">3</span><h2>Build progress</h2></div>
+ <div class="progress-stats">
+  <div class="progress-stat"><small>STATUS</small><b id="progressStatus">READY</b></div>
+  <div class="progress-stat"><small>RUN ID</small><b id="progressRunId">—</b></div>
+  <div class="progress-stat"><small>ELAPSED</small><b id="progressElapsed">0:00</b></div>
+ </div>
  <section class="live-status idle" id="liveStatus" role="status" aria-live="polite">
   <div class="live-status-top"><span class="live-status-dot" id="liveStatusDot"></span><b id="liveStatusTitle">READY</b><span id="liveStatusRun"></span></div>
-  <div class="live-status-message" id="liveStatusMessage">Menunggu project dikirim ke GitHub Actions.</div>
+  <div class="live-status-message" id="liveStatusMessage">Upload ZIP atau masukkan website URL, lalu mulai build.</div>
   <div class="live-status-step" id="liveStatusStep">Belum ada build aktif.</div>
   <div class="live-status-id" id="liveStatusId"></div>
  </section>
+ <div class="progress-track"><div class="progress-fill" id="runProgressBar"></div></div>
+ <div class="progress-caption"><span id="progressCaption">Menunggu build dimulai.</span><b id="progressPercent">0%</b></div>
+ <div class="step-list" id="runSteps"><div class="step-empty">Langkah build akan muncul di sini.</div></div>
+ <details class="activity-details" id="activityDetails">
+  <summary>Build activity log</summary>
+  <pre class="activity-log" id="activityLog">Belum ada aktivitas.</pre>
+ </details>
+ <div class="poll-controls"><button class="btn" id="stopPolling" type="button">Stop polling</button><small>Hanya menghentikan refresh status. Build GitHub tetap berjalan.</small></div>
 </section>
 <section class="panel"><div class="section-head"><span class="ico">◷</span><h2>Build history</h2><button class="btn" id="refresh" style="margin-left:auto;padding:8px 11px;font-size:11px">↻ Refresh</button></div><p class="hint" id="runUpdate">Pemantauan otomatis aktif setelah terhubung.</p><div id="runs"><p class="hint">Belum ada data build.</p></div></section>
 
