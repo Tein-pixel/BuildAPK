@@ -17,6 +17,17 @@ Build Android APKs from supported source projects with GitHub Actions. You can u
 
 **Auto detection** checks common project markers. You can also select a project type manually if detection is ambiguous.
 
+## Toolchain detection and automatic recovery
+
+Before the build, BuildAPK inspects the Android project for its Android Gradle Plugin (AGP), Gradle wrapper, compile SDK, and native C/C++ requirements. It selects a JDK and Gradle version from the detected versions and a compatibility mapping, then installs a missing compile SDK or NDK/CMake components when those are identified.
+
+The temporary extracted project workspace also receives conservative setup repairs when needed: Android SDK path setup, Gradle wrapper HTTPS/minimum-version adjustment, and executable permission for `gradlew`. These changes are applied to the temporary GitHub Actions workspace, not committed back into the uploaded ZIP.
+
+The **Auto** APK variant tries `assembleDebug` first and then `assembleRelease` if Debug fails. Flutter and Cordova use their corresponding APK build commands. BuildAPK does not currently offer Linux/Windows desktop output or an AAB-only build option.
+
+When the build fails, a best-effort diagnostic step scans recent build logs for common Java/JDK, Gradle/AGP, Android SDK/NDK, dependency, Kotlin/Java compilation, resource/manifest, wrapper, memory, and web-output errors. The report is uploaded with the diagnostic artifact. It ranks likely causes; it is not a guarantee that the diagnosis is correct or that every problem can be auto-fixed.
+
+
 ## Fastest way from a phone: ZIP upload
 
 1. Open this repository in GitHub.
@@ -35,7 +46,7 @@ The automatic upload trigger is configured for ZIP files inside `incoming/`.
 3. Choose `project_type = auto` or select the matching type.
 4. For a website, choose `web-url` and enter an HTTPS address in `web_url`.
 5. For HTML/Web projects, optionally set `app_name` and `application_id`.
-6. Choose `debug` for testing. Choose `release` only if the project is configured for release signing.
+6. Choose `auto` (default) to try Debug first and Release if Debug fails; or force `debug` / `release`. Release builds still need valid signing configuration.
 7. Leave `ai_auto_repair = enabled` to allow AI repair after a failed build, or choose `disabled` to skip it.
 8. Start the workflow and download the APK artifact when it succeeds.
 
@@ -74,7 +85,7 @@ ZIP extraction rejects path traversal, symbolic links, oversized archives, and e
 
 ## Build output
 
-Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{attempt}`. Artifacts are retained for 14 days. Build diagnostic logs are uploaded in a separate artifact and retained for 7 days.
+Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{attempt}`. Artifacts are retained for 14 days. Build logs and the failure-diagnosis report are uploaded in a separate diagnostic artifact and retained for 7 days.
 
 ## Repository structure
 
