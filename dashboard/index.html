@@ -108,8 +108,6 @@ select option{background:#17181b;color:#fff}
 <label class="field"><span>Project source</span><select id="source"><option value="zip">Android / Flutter / React Native / Capacitor / Cordova ZIP</option><option value="web">HTML / CSS / JavaScript ZIP</option><option value="url">Website HTTPS URL</option></select></label><label class="field"><span>Target platform</span><div class="target-chip"><b>Android (APK)</b><small>APK output</small></div></label>
 <div id="zipFields"><div class="drop"><div style="font-size:24px">⇧</div><b>Upload project ZIP</b><small>ZIP maksimal 20 MB · source project saja</small><label class="filelabel"><input id="zip" type="file" accept=".zip,application/zip"><span id="fileName">Belum ada file dipilih</span></label></div></div>
 <div id="urlFields" class="hidden"><label class="field"><span>Website URL</span><input class="input" id="weburl" type="url" placeholder="https://example.com"></label><p class="hint">APK WebView · Website memerlukan internet.</p></div>
-<label class="field"><span>Application name</span><input class="input" id="appname" maxlength="48" value="BuildAPK App"></label>
-<label class="field"><span>Application ID</span><input class="input" id="appid" maxlength="120" value="com.tein.buildapk.generated"></label>
 <div class="grid"><label class="field"><span>Build variant</span><select id="mode"><option value="auto" selected>Auto · Debug → Release</option><option value="debug">Debug · testing</option><option value="release">Release · signing required</option></select></label><label class="field"><span>AI Auto Repair</span><select id="repair"><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><small class="hint" id="repairHint"></small></label></div>
 <label class="field"><span>Web output directory (optional)</span><input class="input" id="outdir" placeholder="dist"></label>
 <button class="btn primary full" id="start">✦ &nbsp;Start APK Build</button><div class="statusline" id="buildStatus" aria-live="polite"></div>
@@ -366,7 +364,7 @@ $("start").onclick=async()=>{
    projectType="web-url";projectPath="dashboard-inputs";
    addBuildActivity("Website HTTPS dipilih: "+webUrl);
   }
-  const inputs={project_path:projectPath,project_type:projectType,app_name:$("appname").value.trim()||"BuildAPK App",application_id:$("appid").value.trim()||"com.tein.buildapk.generated",web_url:webUrl,web_output_dir:$("outdir").value.trim(),build_mode:$("mode").value,ai_auto_repair:$("repair").value};
+  const inputs={project_path:projectPath,project_type:projectType,web_url:webUrl,web_output_dir:$("outdir").value.trim(),build_mode:$("mode").value,ai_auto_repair:$("repair").value};
   trackedRunId=null;pendingBuild=true;pendingBuildAt=Date.now();forceFastPollingUntil=Date.now()+180000;
   $("buildStatus").textContent="Memicu GitHub Actions…";
   showLiveStatus("running","BUILD QUEUED","Permintaan dikirim. Menunggu GitHub membuat run…","","","Status: antrean GitHub Actions.");
