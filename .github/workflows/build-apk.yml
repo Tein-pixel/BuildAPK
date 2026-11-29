@@ -159,6 +159,14 @@ jobs:
             fi
           fi
 
+      - name: Self-heal Android project setup
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
+          WRAPPER_PATH: ${{ steps.toolchain.outputs.wrapper_path }}
+          WRAPPER_TARGET_VERSION: ${{ steps.toolchain.outputs.wrapper_target_version }}
+        run: python3 scripts/self-heal.py
+
       - name: Set up Node.js
         if: contains(fromJSON('["web","capacitor","react-native","cordova"]'), steps.prepare.outputs.project_type)
         uses: actions/setup-node@v7
@@ -179,14 +187,6 @@ jobs:
         with:
           gradle-version: ${{ steps.toolchain.outputs.gradle_version }}
           cache-provider: basic
-
-      - name: Self-heal Android project setup
-        env:
-          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
-          PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
-          WRAPPER_PATH: ${{ steps.toolchain.outputs.wrapper_path }}
-          WRAPPER_TARGET_VERSION: ${{ steps.toolchain.outputs.wrapper_target_version }}
-        run: python3 scripts/self-heal.py
 
       - name: Build APK with AI Auto Repair
         id: build_apk
