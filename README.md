@@ -1,63 +1,71 @@
 # BuildAPK — Universal APK Builder
 
-Build Android APKs from supported source projects using GitHub Actions. Designed to run from a phone: upload or commit a ZIP/source project, run the workflow, then download the APK from **Actions → workflow run → Artifacts**.
+Build Android APKs from supported source projects with GitHub Actions. You can use it entirely from a phone: add a project ZIP to this repository, let the upload trigger a build, or run the workflow manually.
 
-## Supported inputs
+## Supported builders
 
-- **HTML/CSS/JavaScript** → generated native Android WebView wrapper
-- **Website URL** → single-page WebView wrapper (remote page and remote assets need internet)
-- **ZIP archive** containing a supported project
-- **Android Gradle projects** (Java/Kotlin; Gradle Groovy or Kotlin DSL)
-- **Flutter** projects
-- **Capacitor** projects
-- **Cordova** projects
-- **React Native** projects with an Android Gradle project
-
-The workflow can auto-detect common project layouts. Some projects need extra environment variables, private credentials, signing keys, or native dependencies; these are not guessed or fabricated.
-
-## Quick start
-
-1. Open **Actions → Universal APK Builder → Run workflow**.
-2. Choose **auto** or a specific project type.
-3. Provide **Source URL** (direct ZIP URL or website URL) or **Source path** (a ZIP already committed in this repository, such as `uploads/project.zip`). Provide one source.
-4. Optionally set the app name and package ID for HTML/website wrappers.
-5. Run the workflow.
-6. Open the completed run and download **BuildAPK-output** under Artifacts.
-
-> GitHub's manual workflow form does not provide a native arbitrary-file upload field. For ZIP uploads, either commit the ZIP into this repository and enter its path, or provide a direct downloadable ZIP URL. Do not put private tokens or signing passwords in source URLs.
-
-## Build types and notes
-
-| Type | Input | Notes |
+| Input / project | Output | How it works |
 |---|---|---|
-| Auto | ZIP or source directory | Detects common project markers |
-| HTML | ZIP/folder with `index.html` | Creates a WebView Android project |
-| Website URL | Public page URL | Packages a local HTML entry page; remote assets require connectivity |
-| Android | Gradle project | Uses the project's wrapper when present |
-| Flutter | Flutter project | Builds a debug APK |
-| Capacitor | Capacitor project | Requires its Android platform/project to be present or syncable |
-| Cordova | Cordova project | Adds Android platform and builds |
-| React Native | React Native project | Builds its existing `android/` Gradle project |
+| HTML, CSS, JavaScript | APK | Generates an Android WebView wrapper and packages local web assets |
+| Website URL | APK | Creates a WebView app that opens an HTTPS website |
+| ZIP to APK | APK | Safely extracts a ZIP, detects its project type, then builds it |
+| Android Java / Kotlin | APK | Builds an existing Android Gradle project |
+| Flutter | APK | Runs Flutter dependency resolution and APK build |
+| React Native | APK | Builds the existing `android/` Gradle project |
+| Capacitor | APK | Installs JS dependencies, syncs Capacitor, then builds Android |
+| Apache Cordova | APK | Installs JS dependencies and builds the Android platform |
 
-## Important limitations
+**Auto detection** checks common project markers. You can also select a project type manually if detection is ambiguous.
 
-"ZIP to APK" means **build a ZIP that contains an app project**. An arbitrary ZIP of images, documents, or unrelated files cannot become an installable Android app without app code and a defined app experience. This workflow does not decompile or re-sign third-party APKs, bypass app protections, or invent missing project source.
+## Fastest way from a phone: ZIP upload
 
-The default output is a **debug APK** for testing. It is not a Play Store release. Release signing should be configured separately with private GitHub Actions secrets.
+1. Open this repository in GitHub.
+2. Open the `incoming/` folder.
+3. Upload your project ZIP there (for example, `incoming/my-app.zip`).
+4. Commit the upload. The `Build APK from Project or ZIP` workflow starts automatically.
+5. Open **Actions**, select the latest run, and wait for it to finish.
+6. Download the APK from the run's **Artifacts** section.
 
-## Troubleshooting
+The automatic upload trigger is configured for ZIP files inside `incoming/`.
 
-- Check the workflow run's **Build project** logs.
-- Confirm the ZIP contains the project root (or a single top-level project folder).
-- For Android projects, include a valid Gradle build and Android module.
-- For Flutter, include `pubspec.yaml` and valid platform configuration.
-- For Capacitor, include `package.json`, Capacitor configuration, and a usable Android platform.
-- For native projects requiring API keys or signing credentials, add them as GitHub Actions secrets and update the workflow deliberately.
+## Manual build
 
-## Repository layout
+1. Open **Actions → Build APK from Project or ZIP → Run workflow**.
+2. Set `project_path` to a ZIP path such as `incoming/my-app.zip`, or to a project folder.
+3. Choose `project_type = auto` or select the matching type.
+4. For a website, choose `web-url` and enter an HTTPS address in `web_url`.
+5. For HTML/Web projects, optionally set `app_name` and `application_id`.
+6. Choose `debug` for testing. Choose `release` only if the project is configured for release signing.
+7. Start the workflow and download the APK artifact when it succeeds.
+
+## Input details and limitations
+
+- A ZIP must contain an actual application project. A ZIP containing only photos, PDFs, or unrelated files cannot become an APK without app code and an app experience.
+- HTML projects need an `index.html` file. JavaScript projects with `package.json` may run their `build` script; set `web_output_dir` if the built `index.html` is not in a standard output folder.
+- Website URL mode requires HTTPS. The resulting app loads the remote website; it does not download and offline-package the entire site.
+- Android projects need valid Gradle files and an Android application module.
+- Flutter projects need `pubspec.yaml` and a valid Android platform configuration.
+- React Native projects need an `android/` Gradle project. Expo managed projects without one need a separate EAS workflow.
+- Capacitor projects need their Android platform folder checked in. If it is missing, add the Android platform locally and commit it first.
+- Cordova projects need a valid `config.xml` and Android platform compatibility.
+- Some projects need private API keys, native SDKs, NDK versions, signing credentials, or environment variables. These must be configured explicitly; the workflow cannot safely invent them.
+- The default build is for testing. A Play Store-ready release needs a properly configured signing key and release configuration.
+
+## Safety
+
+ZIP extraction rejects path traversal, symbolic links, oversized archives, and excessive file counts. Only upload source code you trust. Never commit signing passwords, API secrets, or private tokens into the repository.
+
+## Build output
+
+Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{attempt}`. Artifacts are retained for 14 days.
+
+## Repository structure
 
 ```
 .github/workflows/build-apk.yml
-scripts/build.sh
-README.md
+scripts/prepare-project.py
+scripts/build-apk.sh
+templates/webview/
+incoming/
+output/                  # generated in CI; not committed
 ```
