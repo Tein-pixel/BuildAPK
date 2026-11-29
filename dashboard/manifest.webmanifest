@@ -1,0 +1,14 @@
+{
+  "name": "BuildAPK Studio",
+  "short_name": "BuildAPK",
+  "description": "Mobile dashboard for building Android APKs with GitHub Actions",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}
+  ]
+}
