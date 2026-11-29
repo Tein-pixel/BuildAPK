@@ -71,7 +71,7 @@ select option{background:#17181b;color:#fff}
 <body><main class="shell">
 <header class="nav"><div class="logo"><span class="mark">⬡</span><span>BuildAPK <span style="color:#83b9ff">STUDIO</span></span></div><div class="navright"><span class="tag" id="pwaTag">PWA</span></div></header>
 <section class="hero"><h1>Build Android APK</h1></section>
-<section class="panel authpanel" id="authPanel"><div class="section-head"><span class="step-number">1</span><h2>Connect GitHub</h2></div><label class="field"><span>GitHub Personal Access Token</span><input class="input" id="token" type="password" autocomplete="off" placeholder="github_pat_…"></label><p class="hint">Token khusus repo BuildAPK · Contents: Read/Write · Actions: Read/Write.</p><button class="btn primary full" id="connect">Connect GitHub ↗</button><p class="hint" style="text-align:center"><a style="color:#9dc4ff" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Buat fine-grained token di GitHub</a></p><div class="statusline" id="authStatus" aria-live="polite"></div></section>
+<section class="panel authpanel" id="authPanel"><div class="section-head"><span class="step-number">1</span><h2>Connect GitHub</h2></div><label class="field"><span>GitHub Personal Access Token</span><input class="input" id="token" type="password" autocomplete="off" placeholder="github_pat_…"></label><p class="hint">Token khusus repo BuildAPK · Contents: Read/Write · Actions: Read/Write. Setelah berhasil diverifikasi, token bisa disimpan di browser ini agar tidak perlu dimasukkan berulang.</p><button class="btn primary full" id="connect">Detect &amp; save ↗</button><p class="hint" id="savedTokenHint">Token hanya disimpan di penyimpanan browser perangkat ini. Jangan gunakan perangkat bersama.</p><p class="hint" style="text-align:center"><a style="color:#9dc4ff" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Buat fine-grained token di GitHub</a></p><div class="statusline" id="authStatus" aria-live="polite"></div></section>
 <div id="workspace" class="hidden">
 <div class="topstats"><div class="stat"><b id="statRuns">—</b><small>BUILDS LOADED</small></div><div class="stat"><b id="statSuccess">—</b><small>SUCCESS</small></div><div class="stat"><b id="statActive">—</b><small>ACTIVE</small></div></div>
 
@@ -131,8 +131,45 @@ function schedulePoll(){
  const fast=hasActiveRuns||pendingBuild||Date.now()<forceFastPollingUntil;
  pollTimer=setTimeout(()=>refreshRuns(false),fast?5000:30000);
 }
-$("connect").onclick=async()=>{const value=$("token").value.trim();if(!value)return $("authStatus").textContent="Token belum diisi.";token=value;$("connect").disabled=true;$("authStatus").textContent="Memverifikasi akses repository…";try{const r=await gh("/repos/"+OWNER+"/"+REPO);if(!r.permissions?.push)throw Error("Token belum memiliki izin Contents: Read and write.");setConnected(true);$("token").value="";$("authStatus").textContent="";await refreshRuns(true)}catch(e){token="";$("authStatus").textContent="Koneksi gagal: "+e.message}finally{$("connect").disabled=false}};
-$("disconnect").onclick=()=>{clearTimeout(pollTimer);token="";setConnected(false);$("runs").innerHTML="";$("statRuns").textContent="—";$("statSuccess").textContent="—";$("statActive").textContent="—";$("runUpdate").textContent="Pemantauan dihentikan.";pendingBuild=false;hideLiveStatus()};
+const TOKEN_STORAGE_KEY="buildapk_github_pat_v1";
+async function verifyAndConnect(value,save=true){
+ token=value;$("connect").disabled=true;$("authStatus").textContent="Memeriksa token dan akses repository…";
+ try{
+  const r=await gh("/repos/"+OWNER+"/"+REPO);
+  if(!r.permissions?.push)throw Error("Token belum memiliki izin Contents: Read and write.");
+  if(save){
+   try{localStorage.setItem(TOKEN_STORAGE_KEY,value);$("savedTokenHint").textContent="✓ Token tersimpan di browser ini. Berikutnya akan terhubung otomatis."}
+   catch{throw Error("Penyimpanan browser ditolak. Aktifkan izin penyimpanan situs lalu coba lagi.")}
+  }
+  setConnected(true);$("token").value="";$("authStatus").textContent="";
+  await refreshRuns(true);
+  return true;
+ }catch(e){
+  token="";
+  if(save){try{localStorage.removeItem(TOKEN_STORAGE_KEY)}catch{}}
+  $("authStatus").textContent="Koneksi gagal: "+e.message;
+  return false;
+ }finally{$("connect").disabled=false}
+}
+$("connect").onclick=async()=>{
+ const value=$("token").value.trim();
+ if(!value){$("authStatus").textContent="Masukkan GitHub token terlebih dahulu.";return}
+ await verifyAndConnect(value,true);
+};
+async function restoreSavedToken(){
+ let saved="";
+ try{saved=localStorage.getItem(TOKEN_STORAGE_KEY)||""}catch{}
+ if(!saved)return;
+ $("authStatus").textContent="Mendeteksi token tersimpan…";
+ $("savedTokenHint").textContent="Token tersimpan ditemukan. Memverifikasi koneksi otomatis…";
+ const ok=await verifyAndConnect(saved,false);
+ if(!ok){
+  try{localStorage.removeItem(TOKEN_STORAGE_KEY)}catch{}
+  $("savedTokenHint").textContent="Token tersimpan tidak valid atau izinnya berubah. Masukkan token baru.";
+ }
+}
+
+$("disconnect").onclick=()=>{clearTimeout(pollTimer);token="";try{localStorage.removeItem(TOKEN_STORAGE_KEY)}catch{}$("savedTokenHint").textContent="Token lokal dihapus. Masukkan token lagi untuk menghubungkan.";setConnected(false);$("runs").innerHTML="";$("statRuns").textContent="—";$("statSuccess").textContent="—";$("statActive").textContent="—";$("runUpdate").textContent="Pemantauan dihentikan.";pendingBuild=false;hideLiveStatus()};
 let lastRepairChoice="enabled";
 $("source").onchange=()=>{const u=$("source").value==="url";$("zipFields").classList.toggle("hidden",u);$("urlFields").classList.toggle("hidden",!u);$("repair").disabled=u;if(u){lastRepairChoice=$("repair").value==="disabled"?lastRepairChoice:$("repair").value;$("repair").value="disabled";$("repairHint").textContent="Tidak tersedia untuk Website URL."}else{$("repair").value=lastRepairChoice;$("repairHint").textContent="Memperbaiki error build source ZIP."}};
 $("repair").onchange=()=>{if(!$("repair").disabled)lastRepairChoice=$("repair").value};
@@ -271,5 +308,6 @@ async function refreshRuns(showLoading=false){
 $("refresh").onclick=()=>refreshRuns(true);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&token)refreshRuns(true)});
 async function downloadArtifact(id,btn){btn.disabled=true;btn.textContent="Downloading…";try{const r=await fetch(API+"/repos/"+OWNER+"/"+REPO+"/actions/artifacts/"+id+"/zip",{headers:headers()});if(!r.ok)throw Error("Download gagal ("+r.status+").");const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="BuildAPK-artifact-"+id+".zip";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){alert(e.message)}finally{btn.disabled=false;btn.textContent="↓ Unduh artifact"}}
+window.addEventListener("load",()=>{restoreSavedToken()});
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 </script></body></html>
