@@ -195,7 +195,7 @@ def post_json(url: str, headers: dict[str, str], payload: dict) -> dict:
 
 def ask_provider(provider: str, prompt: str) -> str:
     if provider == "gemini":
-        model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+        model = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash"
         url = "https://generativelanguage.googleapis.com/v1beta/models/" + urllib.parse.quote(model, safe="") + ":generateContent"
         data = post_json(
             url,
@@ -213,11 +213,11 @@ def ask_provider(provider: str, prompt: str) -> str:
         )
 
     if provider == "groq":
-        model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+        model = os.environ.get("GROQ_MODEL") or "openai/gpt-oss-120b"
         url = "https://api.groq.com/openai/v1/chat/completions"
         key = os.environ["GROQ_API_KEY"]
     else:
-        model = os.environ.get("OPENROUTER_MODEL", "openrouter/auto")
+        model = os.environ.get("OPENROUTER_MODEL") or "openrouter/auto"
         url = "https://openrouter.ai/api/v1/chat/completions"
         key = os.environ["OPENROUTER_API_KEY"]
 
