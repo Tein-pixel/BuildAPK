@@ -1,0 +1,147 @@
+name: Build APK from Project or ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: "Folder or ZIP file inside the repository (example: incoming/app.zip)"
+        required: false
+        default: "incoming"
+        type: string
+      project_type:
+        description: "Project format"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - web
+          - web-url
+          - android
+          - flutter
+          - react-native
+          - capacitor
+          - cordova
+      app_name:
+        description: "Application name (used by HTML/Web wrapper)"
+        required: false
+        default: "BuildAPK App"
+        type: string
+      application_id:
+        description: "Android package ID for HTML/Web wrapper"
+        required: false
+        default: "com.tein.buildapk.generated"
+        type: string
+      web_url:
+        description: "HTTPS website URL for web-url mode"
+        required: false
+        default: ""
+        type: string
+      web_output_dir:
+        description: "Optional frontend output folder (example: dist)"
+        required: false
+        default: ""
+        type: string
+      build_mode:
+        description: "APK build variant"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+
+  push:
+    paths:
+      - "incoming/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buildapk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Detect, build and package APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Prepare source and detect project type
+        id: prepare
+        env:
+          SOURCE_PATH: ${{ github.event_name == 'push' && 'incoming' || inputs.project_path }}
+          REQUESTED_PROJECT_TYPE: ${{ inputs.project_type || 'auto' }}
+          WEB_URL: ${{ inputs.web_url || '' }}
+        run: python3 scripts/prepare-project.py
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-28
+            platforms;android-29
+            platforms;android-30
+            platforms;android-31
+            platforms;android-32
+            platforms;android-33
+            platforms;android-34
+            platforms;android-35
+            build-tools;30.0.3
+            build-tools;33.0.2
+            build-tools;34.0.0
+            build-tools;35.0.0
+          accept-android-sdk-licenses: "yes"
+
+      - name: Set up Node.js
+        if: contains(fromJSON('["web","capacitor","react-native","cordova"]'), steps.prepare.outputs.project_type)
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Set up Flutter
+        if: steps.prepare.outputs.project_type == 'flutter'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up Gradle
+        if: steps.prepare.outputs.project_type != 'flutter'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.9"
+          cache-provider: basic
+
+      - name: Build APK
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
+          BUILD_MODE: ${{ inputs.build_mode || 'debug' }}
+          APP_NAME: ${{ inputs.app_name || 'BuildAPK App' }}
+          APPLICATION_ID: ${{ inputs.application_id || 'com.tein.buildapk.generated' }}
+          WEB_URL: ${{ inputs.web_url || '' }}
+          WEB_OUTPUT_DIR: ${{ inputs.web_output_dir || '' }}
+        run: bash scripts/build-apk.sh
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: BuildAPK-${{ github.run_number }}-${{ github.run_attempt }}
+          path: output/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
