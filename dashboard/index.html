@@ -45,20 +45,36 @@ select option{background:#17181b;color:#fff}
 @keyframes statusPulse{50%{opacity:.35;transform:scale(.78)}}
 @media(max-width:760px){.panel{backdrop-filter:blur(23px) saturate(155%);-webkit-backdrop-filter:blur(23px) saturate(155%)}}
 
+
+.step-number{width:32px;height:32px;flex:none;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#fff,#c8c9cd);color:#111;font-size:14px;font-weight:900;box-shadow:0 5px 18px rgba(255,255,255,.14),inset 0 1px 0 #fff}
+.section-head{gap:11px}
+.live-status{position:relative;display:block!important;margin:0;padding:17px;border-radius:16px;border:1px solid rgba(255,255,255,.18);background:linear-gradient(145deg,rgba(255,255,255,.12),rgba(255,255,255,.035));box-shadow:inset 0 1px 0 rgba(255,255,255,.13),0 12px 35px rgba(0,0,0,.22);backdrop-filter:blur(25px) saturate(160%);-webkit-backdrop-filter:blur(25px) saturate(160%)}
+.live-status.hidden{display:none!important}
+.live-status-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:14px;letter-spacing:.35px}
+.live-status-dot{width:10px;height:10px;flex:none;border-radius:50%;background:#ededee;box-shadow:0 0 13px rgba(255,255,255,.65)}
+.live-status.running .live-status-dot{animation:statusPulse 1.1s ease-in-out infinite}
+.live-status.success .live-status-dot{background:#8ee2b8;box-shadow:0 0 13px rgba(90,220,155,.65)}
+.live-status.failure .live-status-dot{background:#ff9299;box-shadow:0 0 13px rgba(255,110,120,.65)}
+.live-status-message{margin:9px 0 0 19px;color:#e3e3e5;font-size:13px;line-height:1.5}
+.live-status-step{margin:11px 0 0;padding:10px 12px;border-radius:11px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.12);color:#f2f2f3;font-size:12px;line-height:1.5}
+.live-status-id{margin:8px 0 0 19px;color:#aeb0b5;font-size:10px;overflow-wrap:anywhere}
+.live-status.idle .live-status-dot{background:#bfc0c4;box-shadow:none}
+@keyframes statusPulse{50%{opacity:.35;transform:scale(.78)}}
+#progressPanel{scroll-margin-top:14px}
+@media(max-width:760px){.live-status{padding:15px}.step-number{width:30px;height:30px}}
+
 </style>
 </head>
 <body><main class="shell">
 <header class="nav"><div class="logo"><span class="mark">⬡</span><span>BuildAPK <span style="color:#83b9ff">STUDIO</span></span></div><div class="navright"><span class="tag" id="pwaTag">PWA</span></div></header>
 <section class="hero"><h1>Build Android APK</h1></section>
-<section class="panel authpanel" id="authPanel"><div class="section-head"><span class="ico">⌁</span><h2>Hubungkan repository</h2></div><label class="field"><span>GitHub Personal Access Token</span><input class="input" id="token" type="password" autocomplete="off" placeholder="github_pat_…"></label><p class="hint">Token khusus repo BuildAPK · Contents: Read/Write · Actions: Read/Write.</p><button class="btn primary full" id="connect">Connect GitHub ↗</button><p class="hint" style="text-align:center"><a style="color:#9dc4ff" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Buat fine-grained token di GitHub</a></p><div class="statusline" id="authStatus" aria-live="polite"></div></section>
+<section class="panel authpanel" id="authPanel"><div class="section-head"><span class="step-number">1</span><h2>Connect GitHub</h2></div><label class="field"><span>GitHub Personal Access Token</span><input class="input" id="token" type="password" autocomplete="off" placeholder="github_pat_…"></label><p class="hint">Token khusus repo BuildAPK · Contents: Read/Write · Actions: Read/Write.</p><button class="btn primary full" id="connect">Connect GitHub ↗</button><p class="hint" style="text-align:center"><a style="color:#9dc4ff" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Buat fine-grained token di GitHub</a></p><div class="statusline" id="authStatus" aria-live="polite"></div></section>
 <div id="workspace" class="hidden">
 <div class="topstats"><div class="stat"><b id="statRuns">—</b><small>BUILDS LOADED</small></div><div class="stat"><b id="statSuccess">—</b><small>SUCCESS</small></div><div class="stat"><b id="statActive">—</b><small>ACTIVE</small></div></div>
-<section class="live-status hidden" id="liveStatus" role="status" aria-live="polite">
-  <div class="live-status-top"><span class="live-status-dot" id="liveStatusDot"></span><b id="liveStatusTitle">BUILD DIPROSES</b><span id="liveStatusRun"></span></div>
-  <div class="live-status-message" id="liveStatusMessage">Menunggu konfirmasi GitHub Actions…</div>
-</section>
+
 <div class="layout"><div>
-<section class="panel"><div class="section-head"><span class="ico">✦</span><h2>Buat APK</h2></div>
+<section class="panel" id="connectionPanel"><div class="section-head"><span class="step-number">1</span><h2>GitHub connection</h2><button class="btn" id="disconnect" style="margin-left:auto;padding:7px 10px;font-size:11px">Disconnect</button></div><div class="connection"><span class="dot ok"></span><b>Connected · Tein-pixel/BuildAPK</b></div></section>
+<section class="panel" id="sourcePanel"><div class="section-head"><span class="step-number">2</span><h2>Upload source & configure APK</h2></div>
 <label class="field"><span>Project source</span><select id="source"><option value="zip">Android / Flutter / React Native ZIP</option><option value="web">HTML / CSS / JavaScript ZIP</option><option value="url">Website HTTPS URL</option></select></label>
 <div id="zipFields"><div class="drop"><div style="font-size:24px">⇧</div><b>Upload project ZIP</b><small>ZIP maksimal 20 MB · source project saja</small><label class="filelabel"><input id="zip" type="file" accept=".zip,application/zip"><span id="fileName">Belum ada file dipilih</span></label></div></div>
 <div id="urlFields" class="hidden"><label class="field"><span>Website URL</span><input class="input" id="weburl" type="url" placeholder="https://example.com"></label><p class="hint">APK WebView · Website memerlukan internet.</p></div>
@@ -68,9 +84,18 @@ select option{background:#17181b;color:#fff}
 <label class="field"><span>Web output directory (optional)</span><input class="input" id="outdir" placeholder="dist"></label>
 <button class="btn primary full" id="start">✦ &nbsp;Start APK Build</button><div class="statusline" id="buildStatus" aria-live="polite"></div>
 </section>
-<section class="panel"><div class="connection"><span class="dot ok"></span><b>GitHub connected</b><button class="btn" id="disconnect" style="margin-left:auto;padding:7px 10px;font-size:11px">Disconnect</button></div></section>
+
 </div>
 <div>
+<section class="panel" id="progressPanel">
+ <div class="section-head"><span class="step-number">3</span><h2>Build progress</h2></div>
+ <section class="live-status idle" id="liveStatus" role="status" aria-live="polite">
+  <div class="live-status-top"><span class="live-status-dot" id="liveStatusDot"></span><b id="liveStatusTitle">READY</b><span id="liveStatusRun"></span></div>
+  <div class="live-status-message" id="liveStatusMessage">Menunggu project dikirim ke GitHub Actions.</div>
+  <div class="live-status-step" id="liveStatusStep">Belum ada build aktif.</div>
+  <div class="live-status-id" id="liveStatusId"></div>
+ </section>
+</section>
 <section class="panel"><div class="section-head"><span class="ico">◷</span><h2>Build history</h2><button class="btn" id="refresh" style="margin-left:auto;padding:8px 11px;font-size:11px">↻ Refresh</button></div><p class="hint" id="runUpdate">Pemantauan otomatis aktif setelah terhubung.</p><div id="runs"><p class="hint">Belum ada data build.</p></div></section>
 
 
