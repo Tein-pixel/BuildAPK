@@ -36,7 +36,24 @@ The automatic upload trigger is configured for ZIP files inside `incoming/`.
 4. For a website, choose `web-url` and enter an HTTPS address in `web_url`.
 5. For HTML/Web projects, optionally set `app_name` and `application_id`.
 6. Choose `debug` for testing. Choose `release` only if the project is configured for release signing.
-7. Start the workflow and download the APK artifact when it succeeds.
+7. Leave `ai_auto_repair = enabled` to allow AI repair after a failed build, or choose `disabled` to skip it.
+8. Start the workflow and download the APK artifact when it succeeds.
+
+## AI Auto Repair
+
+After the first build fails, BuildAPK can send a redacted build-log excerpt and a limited source snapshot to an AI provider. It tries the configured providers in this order:
+
+1. Google Gemini (`GEMINI_API_KEY`, default model `gemini-3.5-flash`)
+2. Groq (`GROQ_API_KEY`, default model `openai/gpt-oss-120b`)
+3. OpenRouter (`OPENROUTER_API_KEY`, default model `openrouter/auto`)
+
+Add the keys under **Settings → Secrets and variables → Actions → Repository secrets**. All three are optional; at least one is needed for AI repair. Model IDs can be overridden with the repository variables `GEMINI_MODEL`, `GROQ_MODEL`, and `OPENROUTER_MODEL` if you prefer another model available to your account.
+
+The repair loop is limited to three rounds after the original build. AI can only propose small text-file patches inside the extracted project and cannot edit the BuildAPK workflow or its repair/build scripts. Credential files, signing material, local Gradle properties, lockfiles, and files that appear to contain secrets are excluded from the source snapshot and patch allowlist. AI keys are removed from the environment before the actual build process starts.
+
+**Privacy and persistence:** a repair request sends the selected source snippets and a redacted build-log excerpt to the provider that handles the request. Do not upload projects containing secrets or private customer data. Patches exist only in the temporary GitHub Actions runner for that build; they are not automatically committed back to the repository. Successful APKs and diagnostic logs are uploaded as separate artifacts.
+
+AI repair is best-effort. It cannot guarantee that every project or build error can be fixed automatically.
 
 ## Input details and limitations
 
@@ -57,7 +74,7 @@ ZIP extraction rejects path traversal, symbolic links, oversized archives, and e
 
 ## Build output
 
-Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{attempt}`. Artifacts are retained for 14 days.
+Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{attempt}`. Artifacts are retained for 14 days. Build diagnostic logs are uploaded in a separate artifact and retained for 7 days.
 
 ## Repository structure
 
@@ -65,6 +82,7 @@ Successful runs upload APK files as an artifact named `BuildAPK-{run number}-{at
 .github/workflows/build-apk.yml
 scripts/prepare-project.py
 scripts/build-apk.sh
+scripts/auto-repair.py
 templates/webview/
 incoming/
 output/                  # generated in CI; not committed
