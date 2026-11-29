@@ -63,6 +63,9 @@ select option{background:#17181b;color:#fff}
 #progressPanel{scroll-margin-top:14px}
 @media(max-width:760px){.live-status{padding:15px}.step-number{width:30px;height:30px}}
 
+
+.target-chip{min-height:44px;padding:11px 13px;border:1px solid rgba(255,255,255,.18);border-radius:12px;background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.035));display:flex;align-items:center;justify-content:space-between;gap:8px}
+.target-chip b{font-size:13px;color:#f7f7f8}.target-chip small{font-size:10px;color:#b7b8bd}
 </style>
 </head>
 <body><main class="shell">
@@ -75,7 +78,7 @@ select option{background:#17181b;color:#fff}
 <div class="layout"><div>
 <section class="panel" id="connectionPanel"><div class="section-head"><span class="step-number">1</span><h2>GitHub connection</h2><button class="btn" id="disconnect" style="margin-left:auto;padding:7px 10px;font-size:11px">Disconnect</button></div><div class="connection"><span class="dot ok"></span><b>Connected · Tein-pixel/BuildAPK</b></div></section>
 <section class="panel" id="sourcePanel"><div class="section-head"><span class="step-number">2</span><h2>Upload source & configure APK</h2></div>
-<label class="field"><span>Project source</span><select id="source"><option value="zip">Android / Flutter / React Native ZIP</option><option value="web">HTML / CSS / JavaScript ZIP</option><option value="url">Website HTTPS URL</option></select></label>
+<label class="field"><span>Project source</span><select id="source"><option value="zip">Android / Flutter / React Native / Capacitor / Cordova ZIP</option><option value="web">HTML / CSS / JavaScript ZIP</option><option value="url">Website HTTPS URL</option></select></label><label class="field"><span>Target platform</span><div class="target-chip"><b>Android (APK)</b><small>APK output</small></div></label>
 <div id="zipFields"><div class="drop"><div style="font-size:24px">⇧</div><b>Upload project ZIP</b><small>ZIP maksimal 20 MB · source project saja</small><label class="filelabel"><input id="zip" type="file" accept=".zip,application/zip"><span id="fileName">Belum ada file dipilih</span></label></div></div>
 <div id="urlFields" class="hidden"><label class="field"><span>Website URL</span><input class="input" id="weburl" type="url" placeholder="https://example.com"></label><p class="hint">APK WebView · Website memerlukan internet.</p></div>
 <label class="field"><span>Application name</span><input class="input" id="appname" maxlength="48" value="BuildAPK App"></label>
@@ -111,11 +114,16 @@ function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 let pollTimer=null,refreshing=false,hasActiveRuns=false,forceFastPollingUntil=0;
 let latestSeenRunId=null,trackedRunId=null,pendingBuild=false,pendingBuildAt=0;const knownRunIds=new Set();
 const artifactCache=new Map();
-function showLiveStatus(kind,title,message,runLabel=""){
+const jobsCache=new Map();
+async function getRunJobs(run){if(jobsCache.has(run.id))return jobsCache.get(run.id);const p=gh("/repos/"+OWNER+"/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=100").then(x=>x.jobs||[]);jobsCache.set(run.id,p);return p;}
+function showLiveStatus(kind,title,message,runLabel="",runId="",step=""){
  const box=$("liveStatus");if(!box)return;
- box.classList.remove("hidden","running","success","failure");
+ box.classList.remove("hidden","running","success","failure","idle");
  box.classList.add(kind);$("liveStatusTitle").textContent=title;
- $("liveStatusMessage").textContent=message;$("liveStatusRun").textContent=runLabel;
+ $("liveStatusMessage").textContent=message;
+ $("liveStatusRun").textContent=runLabel;
+ $("liveStatusStep").textContent=step||"Status diterima dari GitHub Actions.";
+ $("liveStatusId").textContent=runId?"RUN ID · "+runId:"";
 }
 function hideLiveStatus(){const box=$("liveStatus");if(box)box.classList.add("hidden")}
 function schedulePoll(){
@@ -134,7 +142,7 @@ function toBase64(buf){let binary="";const bytes=new Uint8Array(buf);for(let i=0
 $("start").onclick=async()=>{
  if(busy)return;busy=true;$("start").disabled=true;
  $("buildStatus").textContent="Menyiapkan project…";
- showLiveStatus("running","MENYIAPKAN BUILD","Mengirim project ke GitHub Actions. Status akhir akan muncul otomatis.");
+ showLiveStatus("running","PREPARING BUILD","Menyiapkan project untuk GitHub Actions.","","","Status: persiapan project.");
  try{
   const source=$("source").value;let projectPath="dashboard-inputs",projectType="auto",webUrl="";
   if(source!=="url"){
@@ -143,7 +151,7 @@ $("start").onclick=async()=>{
    if(file.size>20*1024*1024)throw Error("Ukuran ZIP melebihi batas 20 MB.");
    const safe=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");projectPath+="/"+Date.now()+"-"+safe;
    $("buildStatus").textContent="Mengunggah ZIP…";
-   showLiveStatus("running","MENGUNGGAH PROJECT","Mengirim ZIP ke repository BuildAPK.");
+   showLiveStatus("running","UPLOADING SOURCE","Mengirim ZIP ke repository BuildAPK.","","","Status: mengunggah source ZIP.");
    await gh("/repos/"+OWNER+"/"+REPO+"/contents/"+projectPath,{method:"PUT",body:JSON.stringify({message:"Upload project via BuildAPK Studio",content:toBase64(await file.arrayBuffer()),branch:"main"})});
    projectType=source==="web"?"web":"auto";
   }else{
@@ -153,7 +161,7 @@ $("start").onclick=async()=>{
   const inputs={project_path:projectPath,project_type:projectType,app_name:$("appname").value.trim()||"BuildAPK App",application_id:$("appid").value.trim()||"com.tein.buildapk.generated",web_url:webUrl,web_output_dir:$("outdir").value.trim(),build_mode:$("mode").value,ai_auto_repair:$("repair").value};
   trackedRunId=null;pendingBuild=true;pendingBuildAt=Date.now();forceFastPollingUntil=Date.now()+180000;
   $("buildStatus").textContent="Memicu GitHub Actions…";
-  showLiveStatus("running","MENGIRIM BUILD","Permintaan dikirim. Menunggu GitHub membuat run…");
+  showLiveStatus("running","BUILD QUEUED","Permintaan dikirim. Menunggu GitHub membuat run…","","","Status: antrean GitHub Actions.");
   await gh("/repos/"+OWNER+"/"+REPO+"/actions/workflows/"+WORKFLOW+"/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs})});
   $("buildStatus").textContent="Build diterima GitHub. Menunggu status…";
   await refreshRuns(true);
@@ -184,7 +192,7 @@ async function refreshRuns(showLoading=false){
    $("runs").innerHTML='<p class="hint">Belum ada build.</p>';
    if(pendingBuild){
     if(Date.now()-pendingBuildAt>180000){pendingBuild=false;showLiveStatus("failure","STATUS BELUM DITERIMA","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.")}
-    else showLiveStatus("running","BUILD DIANTREKAN","Permintaan diterima. Menunggu GitHub Actions membuat run…");
+    else showLiveStatus("running","BUILD QUEUED","Permintaan diterima. Menunggu GitHub Actions membuat run…","","","Status: antrean GitHub Actions.");
    }
    return;
   }
@@ -193,38 +201,51 @@ async function refreshRuns(showLoading=false){
    tracked=items.find(x=>!knownRunIds.has(x.id)&&new Date(x.created_at).getTime()>=pendingBuildAt-30000)||null;
    if(tracked){pendingBuild=false;trackedRunId=tracked.id}
    else if(Date.now()-pendingBuildAt>180000){
-    pendingBuild=false;showLiveStatus("failure","STATUS BELUM DITERIMA","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.");
+    pendingBuild=false;
+    showLiveStatus("failure","BUILD STATUS NOT FOUND","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.","","","Status tidak ditemukan.");
    }else{
-    showLiveStatus("running","BUILD DIANTREKAN","Menunggu GitHub Actions menampilkan run…");
+    showLiveStatus("running","BUILD QUEUED","Menunggu GitHub Actions membuat run…","","","Status: antrean GitHub Actions.");
    }
   }
   if(!tracked&&trackedRunId!==null)tracked=items.find(x=>x.id===trackedRunId)||null;
-  if(!tracked&&!pendingBuild){tracked=items.find(x=>x.status!=="completed")||null;if(tracked)trackedRunId=tracked.id;}
+  if(!tracked&&!pendingBuild){
+   tracked=items.find(x=>x.status!=="completed")||items[0]||null;
+   if(tracked)trackedRunId=tracked.id;
+  }
   if(tracked){
    const state=tracked.status==="completed"?(tracked.conclusion||"completed"):tracked.status;
    const label="Build #"+tracked.run_number;
-   if(state==="success"){
-    showLiveStatus("success","BUILD SUCCESS",label+" selesai. APK tersedia di Build history.",label);
-    $("buildStatus").textContent=label+" berhasil. APK siap diunduh.";
-   }else if(["failure","timed_out","cancelled","action_required"].includes(state)){
-    showLiveStatus("failure","BUILD FAILED",label+" gagal. Buka workflow untuk melihat error.",label);
-    $("buildStatus").textContent=label+" gagal. Periksa diagnostic log.";
-   }else if(state==="queued"||state==="requested"||state==="waiting"||state==="pending"){
-    showLiveStatus("running","BUILD QUEUED",label+" menunggu runner GitHub.",label);
-   }else{
-    showLiveStatus("running","BUILD SEDANG BERJALAN",label+" sedang diproses oleh GitHub Actions.",label);
+   let activeStep="";
+   if(tracked.status!=="completed"){
+    try{
+     const jobs=await getRunJobs(tracked);
+     const activeJob=jobs.find(j=>j.status==="in_progress")||jobs.find(j=>j.status==="queued");
+     if(activeJob){
+      const step=(activeJob.steps||[]).find(x=>x.status==="in_progress")||(activeJob.steps||[]).find(x=>x.status==="queued");
+      activeStep=step?(stepNames[step.name]||step.name):(activeJob.status==="queued"?"Menunggu runner GitHub":"Job sedang berjalan");
+     }else activeStep="Menyiapkan job GitHub Actions";
+    }catch{activeStep="Tahap build sedang dimuat";}
    }
-  }else if(!pendingBuild&&items[0].status==="completed"&&items[0].conclusion==="success"){
-   // Keep the last completed result visible only if the user has just started or it was the latest result.
-   if($("liveStatus")&&!$("liveStatus").classList.contains("hidden")){}
+   if(state==="success"){
+    showLiveStatus("success","BUILD SUCCESS",label+" selesai. APK siap diunduh dari Build history.",label,tracked.id,"Selesai · seluruh langkah workflow berhasil.");
+    $("buildStatus").textContent=label+" berhasil. APK siap diunduh.";
+   }else if(["failure","timed_out","cancelled","action_required","startup_failure"].includes(state)){
+    showLiveStatus("failure","BUILD FAILED",label+" gagal. Buka workflow untuk melihat penyebabnya.",label,tracked.id,"Build gagal · periksa diagnostic log.");
+    $("buildStatus").textContent=label+" gagal. Periksa diagnostic log.";
+   }else if(["queued","requested","waiting","pending"].includes(state)){
+    showLiveStatus("running","BUILD QUEUED",label+" sedang menunggu runner GitHub.",label,tracked.id,"Status: antrean GitHub Actions.");
+   }else{
+    showLiveStatus("running","BUILD IN PROGRESS",label+" sedang diproses oleh GitHub Actions.",label,tracked.id,"Tahap sekarang · "+activeStep);
+   }
+  }else if(!pendingBuild){
+   showLiveStatus("idle","READY","Upload ZIP atau masukkan website URL, lalu tekan Start APK Build.","","","Belum ada build aktif.");
   }
   const rows=await Promise.all(items.map(async run=>{
    let arts=[];if(run.status==="completed")arts=await getArtifacts(run);
    let progress="";
    if(run.status!=="completed"){
     try{
-     const jd=await gh("/repos/"+OWNER+"/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=100");
-     const jobs=jd.jobs||[];const active=jobs.find(j=>j.status==="in_progress")||jobs.find(j=>j.status==="queued");
+     const jobs=await getRunJobs(run);const active=jobs.find(j=>j.status==="in_progress")||jobs.find(j=>j.status==="queued");
      if(active){const step=(active.steps||[]).find(x=>x.status==="in_progress")||(active.steps||[]).find(x=>x.status==="queued");progress=step?(stepNames[step.name]||step.name):active.status==="queued"?"Menunggu runner GitHub":"Workflow sedang berjalan"}
      else progress=run.status==="queued"?"Menunggu runner GitHub":"Menyiapkan job";
     }catch{progress="Build sedang berjalan"}
