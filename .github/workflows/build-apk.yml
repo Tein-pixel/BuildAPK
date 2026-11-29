@@ -83,7 +83,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Validate workflow helper scripts
-        run: python3 -m py_compile scripts/prepare-project.py scripts/auto-repair.py
+        run: python3 -m py_compile scripts/prepare-project.py scripts/detect-toolchain.py scripts/self-heal.py scripts/auto-repair.py
 
       - name: Prepare source and detect project type
         id: prepare
@@ -93,11 +93,18 @@ jobs:
           WEB_URL: ${{ inputs.web_url || '' }}
         run: python3 scripts/prepare-project.py
 
-      - name: Set up Java 17
+      - name: Detect Android toolchain
+        id: toolchain
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
+        run: python3 scripts/detect-toolchain.py
+
+      - name: Set up detected Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ steps.toolchain.outputs.jdk_version }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -118,6 +125,40 @@ jobs:
             build-tools;35.0.0
           accept-android-sdk-licenses: "true"
 
+      - name: Install project SDK and NDK components
+        if: steps.prepare.outputs.project_type != 'web-url'
+        env:
+          COMPILE_SDK: ${{ steps.toolchain.outputs.compile_sdk }}
+          NEEDS_NDK: ${{ steps.toolchain.outputs.needs_ndk }}
+          NDK_VERSION: ${{ steps.toolchain.outputs.ndk_version }}
+        shell: bash
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::Android sdkmanager was not found."
+            exit 1
+          fi
+          if [ -n "$COMPILE_SDK" ] && [ ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ]; then
+            echo "Installing project compileSdk $COMPILE_SDK"
+            "$SDKMANAGER" "platforms;android-$COMPILE_SDK"
+          fi
+          if [ "$NEEDS_NDK" = "true" ]; then
+            if [ -z "$NDK_VERSION" ]; then
+              echo "::error::Native code was detected but no NDK version was selected."
+              exit 1
+            fi
+            if [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+              echo "Installing project NDK $NDK_VERSION"
+              "$SDKMANAGER" "ndk;$NDK_VERSION"
+            fi
+            if [ ! -d "$ANDROID_HOME/cmake/3.22.1" ]; then
+              "$SDKMANAGER" "cmake;3.22.1"
+            fi
+          fi
+
       - name: Set up Node.js
         if: contains(fromJSON('["web","capacitor","react-native","cordova"]'), steps.prepare.outputs.project_type)
         uses: actions/setup-node@v7
@@ -132,12 +173,21 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Set up Gradle
+      - name: Set up detected Gradle
         if: steps.prepare.outputs.project_type != 'flutter'
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "8.9"
+          gradle-version: ${{ steps.toolchain.outputs.gradle_version }}
           cache-provider: basic
+
+      - name: Self-heal Android project setup
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          WRAPPER_PATH: ${{ steps.toolchain.outputs.wrapper_path }}
+          WRAPPER_TARGET_VERSION: ${{ steps.toolchain.outputs.wrapper_target_version }}
+        run: python3 scripts/self-heal.py
 
       - name: Build APK with AI Auto Repair
         env:
