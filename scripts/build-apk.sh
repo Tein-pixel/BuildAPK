@@ -13,14 +13,22 @@ WEB_URL="${WEB_URL:-}"
 WEB_OUTPUT_DIR="${WEB_OUTPUT_DIR:-}"
 OUTPUT_DIR="${GITHUB_WORKSPACE:-$PWD}/output"
 
-[[ "$BUILD_MODE" == "debug" || "$BUILD_MODE" == "release" ]] || die "BUILD_MODE harus debug atau release."
+[[ "$BUILD_MODE" == "auto" || "$BUILD_MODE" == "debug" || "$BUILD_MODE" == "release" ]] || die "BUILD_MODE harus auto, debug, atau release."
 [[ -n "$WEB_URL" ]] || [[ "$PROJECT_TYPE" != "web-url" ]] || die "Mode web-url membutuhkan WEB_URL."
 [[ -n "$PROJECT_DIR" || "$PROJECT_TYPE" == "web-url" ]] || die "Project directory kosong."
 [[ -d "$PROJECT_DIR" || "$PROJECT_TYPE" == "web-url" ]] || die "Project directory tidak ditemukan: $PROJECT_DIR"
 
 mkdir -p "$OUTPUT_DIR"
 rm -f "$OUTPUT_DIR"/*.apk
-BUILD_CAPITALIZED="${BUILD_MODE^}"
+RESULT_BUILD_MODE="$BUILD_MODE"
+
+build_modes() {
+  if [[ "$BUILD_MODE" == "auto" ]]; then
+    printf '%s\n' debug release
+  else
+    printf '%s\n' "$BUILD_MODE"
+  fi
+}
 
 install_js_dependencies() {
   local dir="$1"
@@ -59,21 +67,75 @@ run_web_build_if_available() {
   fi
 }
 
-run_gradle_build() {
+run_gradle_task() {
   local gradle_project="$1"
-  local task="assemble${BUILD_CAPITALIZED}"
+  local task="$2"
   [[ -d "$gradle_project" ]] || die "Folder Android Gradle tidak ditemukan: $gradle_project"
-  cd "$gradle_project"
-  if [[ -f gradlew ]]; then
-    chmod +x gradlew
-    log "Menjalankan Gradle Wrapper: $task"
-    ./gradlew --no-daemon --stacktrace "$task"
+  if [[ -f "$gradle_project/gradlew" ]]; then
+    (
+      cd "$gradle_project"
+      chmod +x gradlew
+      log "Menjalankan Gradle Wrapper: $task"
+      ./gradlew --no-daemon --stacktrace "$task"
+    )
   elif command -v gradle >/dev/null 2>&1; then
-    log "Gradle Wrapper tidak tersedia; memakai Gradle yang disediakan workflow."
-    gradle --no-daemon --stacktrace "$task"
+    (
+      cd "$gradle_project"
+      log "Gradle Wrapper tidak tersedia; memakai Gradle workflow: $task"
+      gradle --no-daemon --stacktrace "$task"
+    )
   else
     die "gradlew tidak ditemukan dan Gradle belum tersedia."
   fi
+}
+
+run_gradle_build() {
+  local gradle_project="$1"
+  local mode task
+  while IFS= read -r mode; do
+    task="assemble${mode^}"
+    log "Mencoba variant Android: $mode"
+    if run_gradle_task "$gradle_project" "$task"; then
+      RESULT_BUILD_MODE="$mode"
+      log "Build berhasil dengan variant: $mode"
+      return 0
+    fi
+    log "Variant $mode gagal; memeriksa fallback berikutnya."
+  done < <(build_modes)
+  die "Semua variant APK yang diminta gagal dibangun."
+}
+
+run_flutter_build() {
+  local project_dir="$1"
+  local mode
+  cd "$project_dir"
+  log "Menjalankan flutter pub get..."
+  flutter pub get || die "flutter pub get gagal."
+  while IFS= read -r mode; do
+    log "Mencoba Flutter APK variant: $mode"
+    if flutter build apk "--$mode"; then
+      RESULT_BUILD_MODE="$mode"
+      log "Build Flutter berhasil dengan variant: $mode"
+      return 0
+    fi
+    log "Flutter $mode gagal; memeriksa fallback berikutnya."
+  done < <(build_modes)
+  die "Semua variant Flutter APK yang diminta gagal dibangun."
+}
+
+run_cordova_build() {
+  local project_dir="$1"
+  local mode
+  cd "$project_dir"
+  while IFS= read -r mode; do
+    log "Mencoba Cordova Android variant: $mode"
+    if npx --yes cordova build android "--$mode"; then
+      RESULT_BUILD_MODE="$mode"
+      return 0
+    fi
+    log "Cordova $mode gagal; memeriksa fallback berikutnya."
+  done < <(build_modes)
+  die "Semua variant Cordova Android yang diminta gagal dibangun."
 }
 
 collect_apks() {
@@ -82,7 +144,7 @@ collect_apks() {
   while IFS= read -r -d '' apk; do
     local base
     base="$(basename "$apk")"
-    local target="$OUTPUT_DIR/${APP_FILE_NAME}-${BUILD_MODE}-${count}-${base}"
+    local target="$OUTPUT_DIR/${APP_FILE_NAME}-${RESULT_BUILD_MODE}-${count}-${base}"
     cp "$apk" "$target"
     log "APK siap: $target"
     count=$((count + 1))
@@ -97,13 +159,7 @@ APP_FILE_NAME="$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]' | sed -E '
 case "$PROJECT_TYPE" in
   flutter)
     log "Membangun project Flutter..."
-    cd "$PROJECT_DIR"
-    flutter pub get
-    if [[ "$BUILD_MODE" == "debug" ]]; then
-      flutter build apk --debug
-    else
-      flutter build apk --release
-    fi
+    run_flutter_build "$PROJECT_DIR"
     collect_apks "$PROJECT_DIR"
     ;;
 
@@ -194,8 +250,7 @@ PY
     install_js_dependencies "$PROJECT_DIR"
     run_web_build_if_available "$PROJECT_DIR"
     [[ -d "$PROJECT_DIR/android" ]] || die "Folder android/ tidak ada. Jalankan npx cap add android satu kali dan commit hasilnya."
-    cd "$PROJECT_DIR"
-    npx cap sync android
+    (cd "$PROJECT_DIR" && npx cap sync android)
     run_gradle_build "$PROJECT_DIR/android"
     collect_apks "$PROJECT_DIR/android"
     ;;
@@ -211,8 +266,7 @@ PY
   cordova)
     log "Membangun aplikasi Apache Cordova..."
     install_js_dependencies "$PROJECT_DIR"
-    cd "$PROJECT_DIR"
-    npx --yes cordova build android "--${BUILD_MODE}"
+    run_cordova_build "$PROJECT_DIR"
     collect_apks "$PROJECT_DIR"
     ;;
 
@@ -237,7 +291,8 @@ APK_COUNT="$(find "$OUTPUT_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l | tr -
   echo "## BuildAPK berhasil"
   echo
   echo "- Tipe proyek: $PROJECT_TYPE"
-  echo "- Mode: $BUILD_MODE"
+  echo "- Mode requested: $BUILD_MODE"
+  echo "- Mode built: $RESULT_BUILD_MODE"
   echo "- Nama aplikasi: $APP_NAME"
   echo "- Jumlah APK: $APK_COUNT"
   echo
