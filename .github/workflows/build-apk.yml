@@ -100,11 +100,11 @@ jobs:
           PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
         run: python3 scripts/detect-toolchain.py
 
-      - name: Set up detected Java
+      - name: Set up Java 17 for Android SDK tools
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: ${{ steps.toolchain.outputs.jdk_version }}
+          java-version: "17"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -158,6 +158,12 @@ jobs:
               "$SDKMANAGER" "cmake;3.22.1"
             fi
           fi
+
+      - name: Set up detected project Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ steps.toolchain.outputs.jdk_version }}
 
       - name: Self-heal Android project setup
         env:
