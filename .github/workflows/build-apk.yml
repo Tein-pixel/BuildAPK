@@ -50,6 +50,14 @@ on:
         options:
           - debug
           - release
+      ai_auto_repair:
+        description: "Try AI-assisted source fixes after a failed build"
+        required: false
+        default: enabled
+        type: choice
+        options:
+          - enabled
+          - disabled
 
   push:
     paths:
@@ -127,7 +135,7 @@ jobs:
           gradle-version: "8.9"
           cache-provider: basic
 
-      - name: Build APK
+      - name: Build APK with AI Auto Repair
         env:
           PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
           PROJECT_TYPE: ${{ steps.prepare.outputs.project_type }}
@@ -136,9 +144,23 @@ jobs:
           APPLICATION_ID: ${{ inputs.application_id || 'com.tein.buildapk.generated' }}
           WEB_URL: ${{ inputs.web_url || '' }}
           WEB_OUTPUT_DIR: ${{ inputs.web_output_dir || '' }}
-        run: bash scripts/build-apk.sh
+          AI_AUTO_REPAIR: ${{ inputs.ai_auto_repair || 'enabled' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python3 scripts/auto-repair.py
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: BuildAPK-Diagnostics-${{ github.run_number }}-${{ github.run_attempt }}
+          path: output/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload APK artifacts
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: BuildAPK-${{ github.run_number }}-${{ github.run_attempt }}
