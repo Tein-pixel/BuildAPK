@@ -115,7 +115,7 @@ jobs:
             build-tools;33.0.2
             build-tools;34.0.0
             build-tools;35.0.0
-          accept-android-sdk-licenses: "yes"
+          accept-android-sdk-licenses: true
 
       - name: Set up Node.js
         if: contains(fromJSON('["web","capacitor","react-native","cordova"]'), steps.prepare.outputs.project_type)
