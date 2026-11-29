@@ -179,6 +179,12 @@ function resetBuildActivity(message){
  lastActivityKey="";
  lastLoggedStep="";
  if($("activityLog"))$("activityLog").textContent="";
+ $("progressRunId").textContent="—";
+ $("progressElapsed").textContent="0:00";
+ $("runProgressBar").style.width="0%";
+ $("progressPercent").textContent="0%";
+ $("progressCaption").textContent="Menunggu GitHub Actions membuat run.";
+ $("runSteps").innerHTML='<div class="step-empty">Menunggu run baru dari GitHub Actions.</div>';
  if(message)addBuildActivity(message);
 }
 function showLiveStatus(kind,title,message,runLabel="",runId="",step=""){
