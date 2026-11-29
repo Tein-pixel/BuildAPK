@@ -53,7 +53,8 @@ on:
 
   push:
     paths:
-      - "incoming/**"
+      - "incoming/*.zip"
+      - "incoming/**/*.zip"
 
 permissions:
   contents: read
