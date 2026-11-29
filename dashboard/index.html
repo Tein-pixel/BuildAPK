@@ -155,7 +155,14 @@ async function refreshRuns(showLoading=false){
   $("statSuccess").textContent=items.filter(x=>x.status==="completed"&&x.conclusion==="success").length;
   $("statActive").textContent=items.filter(x=>x.status!=="completed").length;
   $("runUpdate").innerHTML='<span class="live-dot"></span>'+ (hasActiveRuns||pendingBuild?"Auto-check 5 dtk":"Auto-check 30 dtk")+' · '+new Date().toLocaleTimeString("id-ID");
-  if(!items.length){$("runs").innerHTML='<p class="hint">Belum ada build.</p>';return}
+  if(!items.length){
+   $("runs").innerHTML='<p class="hint">Belum ada build.</p>';
+   if(pendingBuild){
+    if(Date.now()-pendingBuildAt>180000){pendingBuild=false;showLiveStatus("failure","STATUS BELUM DITERIMA","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.")}
+    else showLiveStatus("running","BUILD DIANTREKAN","Permintaan diterima. Menunggu GitHub Actions membuat run…");
+   }
+   return;
+  }
   let tracked=null;
   if(pendingBuild){
    tracked=items.find(x=>!knownRunIds.has(x.id)&&new Date(x.created_at).getTime()>=pendingBuildAt-30000)||null;
