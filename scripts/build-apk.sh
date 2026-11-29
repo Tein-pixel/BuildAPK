@@ -71,7 +71,7 @@ run_gradle_task() {
   local gradle_project="$1"
   local task="$2"
   [[ -d "$gradle_project" ]] || die "Folder Android Gradle tidak ditemukan: $gradle_project"
-  if [[ -f "$gradle_project/gradlew" ]]; then
+  if [[ -f "$gradle_project/gradlew" && -f "$gradle_project/gradle/wrapper/gradle-wrapper.jar" ]]; then
     (
       cd "$gradle_project"
       chmod +x gradlew
@@ -81,11 +81,15 @@ run_gradle_task() {
   elif command -v gradle >/dev/null 2>&1; then
     (
       cd "$gradle_project"
-      log "Gradle Wrapper tidak tersedia; memakai Gradle workflow: $task"
+      if [[ -f gradlew ]]; then
+        log "Gradle Wrapper JAR tidak tersedia; memakai Gradle workflow sebagai fallback: $task"
+      else
+        log "Gradle Wrapper tidak tersedia; memakai Gradle workflow: $task"
+      fi
       gradle --no-daemon --stacktrace "$task"
     )
   else
-    die "gradlew tidak ditemukan dan Gradle belum tersedia."
+    die "Gradle Wrapper tidak lengkap dan Gradle workflow belum tersedia."
   fi
 }
 
