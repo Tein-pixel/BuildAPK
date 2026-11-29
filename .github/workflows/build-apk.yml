@@ -43,11 +43,12 @@ on:
         default: ""
         type: string
       build_mode:
-        description: "APK build variant"
+        description: "APK build variant (auto tries debug, then release)"
         required: true
-        default: "debug"
+        default: "auto"
         type: choice
         options:
+          - auto
           - debug
           - release
       ai_auto_repair:
