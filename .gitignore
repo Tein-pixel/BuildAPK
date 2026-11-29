@@ -1,0 +1,7 @@
+/output/
+/.gradle/
+/.idea/
+/local.properties
+**/build/
+**/.dart_tool/
+**/node_modules/
