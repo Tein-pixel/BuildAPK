@@ -57,10 +57,11 @@ def extract_zip_safely(archive: Path, destination: Path) -> None:
                 if not is_inside(target, destination.resolve()):
                     fail(f"ZIP mencoba menulis di luar folder ekstraksi: {name!r}")
             for item in items:
+                relative = Path(*PurePosixPath(item.filename).parts)
                 if item.is_dir():
-                    (destination / Path(*PurePosixPath(item.filename).parts)).mkdir(parents=True, exist_ok=True)
+                    (destination / relative).mkdir(parents=True, exist_ok=True)
                     continue
-                target = destination / Path(*PurePosixPath(item.filename).parts)
+                target = destination / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(item, "r") as source, target.open("wb") as output:
                     shutil.copyfileobj(source, output, length=1024 * 1024)
@@ -128,7 +129,7 @@ def find_project_root(root: Path) -> Path:
         return root
 
     candidates = []
-    for current, dirs, files in os.walk(root):
+    for current, dirs, _files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in {".git", "node_modules", ".gradle", "build", "__MACOSX"}]
         current_path = Path(current)
         if detect_type(current_path) != "unknown":
@@ -145,9 +146,11 @@ def main() -> None:
         fail(f"Tipe proyek tidak dikenal: {REQUESTED_TYPE}")
 
     project_dir: Path | None = None
-    if WEB_URL:
-        if not WEB_URL.startswith("https://"):
-            fail("WEB_URL harus menggunakan HTTPS.")
+    if WEB_URL and not WEB_URL.startswith("https://"):
+        fail("WEB_URL harus menggunakan HTTPS.")
+
+    if WEB_URL and REQUESTED_TYPE == "web-url":
+        project_dir = None
     elif SOURCE_PATH:
         source = (WORKSPACE / SOURCE_PATH).resolve()
         if not is_inside(source, WORKSPACE):
@@ -155,9 +158,9 @@ def main() -> None:
         if source.is_dir():
             zip_files = sorted(source.rglob("*.zip"))
             zip_files = [p for p in zip_files if p.is_file() and not any(part in {".git", "node_modules"} for part in p.parts)]
-            if len(zip_files) == 1 and REQUESTED_TYPE == "auto":
+            if len(zip_files) == 1 and detect_type(source) == "unknown":
                 source = zip_files[0]
-            elif len(zip_files) > 1 and not any((source / marker).exists() for marker in ("index.html", "pubspec.yaml", "settings.gradle", "settings.gradle.kts", "package.json")):
+            elif len(zip_files) > 1 and detect_type(source) == "unknown":
                 fail(f"Ditemukan {len(zip_files)} ZIP di folder. Tentukan project_path ke satu file ZIP secara langsung.")
         if source.is_file() and source.suffix.lower() == ".zip":
             extract_dir = RUNNER_TEMP / "buildapk-source"
@@ -174,10 +177,12 @@ def main() -> None:
 
     if REQUESTED_TYPE == "web-url":
         detected = "web-url"
+        if not WEB_URL:
+            fail("Mode web-url membutuhkan WEB_URL HTTPS.")
     elif REQUESTED_TYPE in {"web", "html"}:
         detected = "web"
     elif REQUESTED_TYPE == "auto":
-        detected = "web-url" if WEB_URL else (detect_type(project_dir) if project_dir else "unknown")
+        detected = detect_type(project_dir) if project_dir else "unknown"
     else:
         detected = REQUESTED_TYPE
 
