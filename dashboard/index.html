@@ -71,6 +71,5 @@ document.querySelectorAll("[data-artifact]").forEach(btn=>btn.onclick=()=>downlo
 }catch(e){$("runs").innerHTML='<p class="hint">Gagal memuat build: '+esc(e.message)+'</p>';$("runUpdate").textContent="Refresh gagal: "+e.message}finally{refreshing=false;schedulePoll()}}
 $("refresh").onclick=()=>refreshRuns(true);
 async function downloadArtifact(id,btn){btn.disabled=true;btn.textContent="Downloading…";try{const r=await fetch(API+"/repos/"+OWNER+"/"+REPO+"/actions/artifacts/"+id+"/zip",{headers:headers()});if(!r.ok)throw Error("Download gagal ("+r.status+").");const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="BuildAPK-artifact-"+id+".zip";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){alert(e.message)}finally{btn.disabled=false;btn.textContent="↓ Unduh artifact"}}
-$("refresh").onclick=refreshRuns;
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 </script></body></html>
