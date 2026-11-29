@@ -84,7 +84,7 @@ async function gh(path,opts={}){const r=await fetch(API+path,{...opts,headers:{.
 function setConnected(v){$("authPanel").classList.toggle("hidden",v);$("workspace").classList.toggle("hidden",!v)}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 let pollTimer=null,refreshing=false,hasActiveRuns=false,forceFastPollingUntil=0;
-let latestSeenRunId=null,dispatchBaselineRunId=null,pendingBuild=false,pendingBuildAt=0;
+let latestSeenRunId=null,dispatchBaselineRunId=null,trackedRunId=null,pendingBuild=false,pendingBuildAt=0;
 const artifactCache=new Map();
 function showLiveStatus(kind,title,message,runLabel=""){
  const box=$("liveStatus");if(!box)return;
@@ -126,7 +126,7 @@ $("start").onclick=async()=>{
    projectType="web-url";projectPath="dashboard-inputs";
   }
   const inputs={project_path:projectPath,project_type:projectType,app_name:$("appname").value.trim()||"BuildAPK App",application_id:$("appid").value.trim()||"com.tein.buildapk.generated",web_url:webUrl,web_output_dir:$("outdir").value.trim(),build_mode:$("mode").value,ai_auto_repair:$("repair").value};
-  dispatchBaselineRunId=latestSeenRunId;pendingBuild=true;pendingBuildAt=Date.now();forceFastPollingUntil=Date.now()+180000;
+  dispatchBaselineRunId=latestSeenRunId;trackedRunId=null;pendingBuild=true;pendingBuildAt=Date.now();forceFastPollingUntil=Date.now()+180000;
   $("buildStatus").textContent="Memicu GitHub Actions…";
   showLiveStatus("running","MENGIRIM BUILD","Permintaan dikirim. Menunggu GitHub membuat run…");
   await gh("/repos/"+OWNER+"/"+REPO+"/actions/workflows/"+WORKFLOW+"/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs})});
@@ -159,14 +159,15 @@ async function refreshRuns(showLoading=false){
   let tracked=null;
   if(pendingBuild){
    tracked=items.find(x=>x.id!==dispatchBaselineRunId)||null;
-   if(tracked){pendingBuild=false;dispatchBaselineRunId=tracked.id}
+   if(tracked){pendingBuild=false;trackedRunId=tracked.id;dispatchBaselineRunId=tracked.id}
    else if(Date.now()-pendingBuildAt>180000){
     pendingBuild=false;showLiveStatus("failure","STATUS BELUM DITERIMA","GitHub belum menampilkan run setelah 3 menit. Periksa tab Actions.");
    }else{
     showLiveStatus("running","BUILD DIANTREKAN","Menunggu GitHub Actions menampilkan run…");
    }
   }
-  if(!tracked&&pendingBuild===false&&items[0].status!=="completed")tracked=items[0];
+  if(!tracked&&trackedRunId!==null)tracked=items.find(x=>x.id===trackedRunId)||null;
+  if(!tracked&&!pendingBuild){tracked=items.find(x=>x.status!=="completed")||null;if(tracked)trackedRunId=tracked.id;}
   if(tracked){
    const state=tracked.status==="completed"?(tracked.conclusion||"completed"):tracked.status;
    const label="Build #"+tracked.run_number;
