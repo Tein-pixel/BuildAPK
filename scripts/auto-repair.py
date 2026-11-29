@@ -121,15 +121,20 @@ def collect_context(root: Path, log: str) -> tuple[str, set[str]]:
         log,
     ))
     try:
-        for item in root.rglob("*"):
-            if not item.is_file() or item.is_symlink():
-                continue
-            rel = item.relative_to(root).as_posix()
-            if safe_relative_path(rel) is None:
-                continue
-            if any(part.lower() in DENIED_PARTS for part in item.relative_to(root).parts):
-                continue
-            candidates.append(item)
+        for current, directories, filenames in os.walk(root, followlinks=False):
+            directories[:] = [
+                name for name in directories
+                if name.lower() not in DENIED_PARTS
+                and not (Path(current) / name).is_symlink()
+            ]
+            for filename in filenames:
+                item = Path(current) / filename
+                if item.is_symlink() or not item.is_file():
+                    continue
+                rel = item.relative_to(root).as_posix()
+                if safe_relative_path(rel) is None:
+                    continue
+                candidates.append(item)
     except OSError as exc:
         note(f"Could not scan project files: {exc}")
         return "", set()
