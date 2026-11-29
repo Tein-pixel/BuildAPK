@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
                 } catch (ActivityNotFoundException exception) {
                     filePathCallback = null;
                     callback.onReceiveValue(null);
-                    return false;
+                    return true;
                 }
             }
         });
@@ -85,7 +85,7 @@ public final class MainActivity extends Activity {
         if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
             if (filePathCallback != null) {
                 Uri[] results = null;
-                if (resultCode == RESULT_OK) {
+                if (resultCode == RESULT_OK && data != null) {
                     results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
                     if (results != null) {
                         for (Uri uri : results) {
