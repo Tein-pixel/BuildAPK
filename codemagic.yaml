@@ -1,1 +1,288 @@
+workflows:
+  buildapk-zip-to-apk:
+    name: BuildAPK - ZIP to Android APK
+    max_build_duration: 120
+    instance_type: mac_mini_m2
 
+    inputs:
+      project_path:
+        description: ZIP file or source folder inside this repository (default incoming; use incoming/app.zip for a specific ZIP)
+        type: string
+        default: incoming
+      project_type:
+        description: Project type (Auto detects Android, Flutter, React Native, Capacitor, Cordova, or Web)
+        type: choice
+        default: auto
+        options:
+          - auto
+          - android
+          - flutter
+          - react-native
+          - capacitor
+          - cordova
+          - web
+          - web-url
+      build_mode:
+        description: APK variant; Auto tries Debug first and Release as fallback
+        type: choice
+        default: auto
+        options:
+          - auto
+          - debug
+          - release
+      app_name:
+        description: Application name (used for generated WebView APKs)
+        type: string
+        default: BuildAPK App
+      application_id:
+        description: Android application ID (used for generated WebView APKs)
+        type: string
+        default: com.tein.buildapk.generated
+      web_url:
+        description: HTTPS URL (required only for web-url project type)
+        type: string
+        default: ""
+      web_output_dir:
+        description: Optional web build output folder, for example dist or build
+        type: string
+        default: ""
+      ai_auto_repair:
+        description: Try AI-assisted source repairs after a failed build (requires a provider key in Codemagic Environment variables)
+        type: choice
+        default: disabled
+        options:
+          - disabled
+          - enabled
+
+    environment:
+      # The scripts select JDK 8, 11, or 17 after inspecting the uploaded project.
+      java: 17
+      node: v22.11.0
+      flutter: stable
+      xcode: latest
+
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+        - $HOME/.gradle/buildapk
+        - $HOME/.pub-cache
+        - $HOME/.npm
+
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+      cancel_previous_builds: false
+
+    when:
+      changeset:
+        includes:
+          - incoming/*.zip
+          - incoming/**/*.zip
+
+    scripts:
+      - name: Detect project, configure Android toolchain, and build APK
+        script: |
+          #!/bin/bash
+          set -Eeuo pipefail
+          cd "$CM_BUILD_DIR"
+
+          export PYTHONUNBUFFERED=1
+          export GITHUB_WORKSPACE="$CM_BUILD_DIR"
+          export RUNNER_TEMP="${RUNNER_TEMP:-/tmp}"
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+
+          if [ -z "$ANDROID_SDK_ROOT" ] || [ ! -d "$ANDROID_SDK_ROOT" ]; then
+            echo "ERROR: Codemagic Android SDK was not found (ANDROID_SDK_ROOT/ANDROID_HOME)."
+            exit 1
+          fi
+
+          STATE_DIR="$CM_BUILD_DIR/.codemagic-state"
+          mkdir -p "$STATE_DIR" "$CM_BUILD_DIR/output"
+          export GITHUB_STEP_SUMMARY="$STATE_DIR/build-summary.md"
+          export GITHUB_ENV="$STATE_DIR/github-env"
+          export GITHUB_OUTPUT="$STATE_DIR/prepare-outputs"
+          : > "$GITHUB_STEP_SUMMARY"
+          : > "$GITHUB_OUTPUT"
+          : > "$GITHUB_ENV"
+
+          # Build inputs are supplied by Codemagic's Start new build screen.
+          export SOURCE_PATH="${{ inputs.project_path }}"
+          export REQUESTED_PROJECT_TYPE="${{ inputs.project_type }}"
+          export BUILD_MODE="${{ inputs.build_mode }}"
+          export APP_NAME="${{ inputs.app_name }}"
+          export APPLICATION_ID="${{ inputs.application_id }}"
+          export WEB_URL="${{ inputs.web_url }}"
+          export WEB_OUTPUT_DIR="${{ inputs.web_output_dir }}"
+          export AI_AUTO_REPAIR="${{ inputs.ai_auto_repair }}"
+
+          echo "== BuildAPK / Codemagic =="
+          echo "Branch: ${CM_BRANCH:-unknown}"
+          echo "Source: $SOURCE_PATH"
+          echo "Requested project type: $REQUESTED_PROJECT_TYPE"
+          echo "Build mode: $BUILD_MODE"
+
+          python3 -m py_compile \
+            scripts/prepare-project.py \
+            scripts/detect-toolchain.py \
+            scripts/self-heal.py \
+            scripts/auto-repair.py \
+            scripts/diagnose-build.py
+          bash -n scripts/build-apk.sh
+
+          # Safely extract the selected ZIP and identify its real project root.
+          python3 scripts/prepare-project.py
+          PROJECT_DIR=""
+          PROJECT_TYPE=""
+          while IFS='=' read -r key value; do
+            case "$key" in
+              project_dir) PROJECT_DIR="$value" ;;
+              project_type) PROJECT_TYPE="$value" ;;
+            esac
+          done < "$GITHUB_OUTPUT"
+          export PROJECT_DIR PROJECT_TYPE
+          echo "Detected project type: $PROJECT_TYPE"
+          echo "Project directory: ${PROJECT_DIR:-none (remote website mode)}"
+
+          # Inspect AGP, Gradle wrapper, compile SDK, NDK, and matching JDK.
+          export GITHUB_OUTPUT="$STATE_DIR/toolchain-outputs"
+          : > "$GITHUB_OUTPUT"
+          python3 scripts/detect-toolchain.py
+          GRADLE_VERSION="8.9"
+          JDK_VERSION="17"
+          COMPILE_SDK=""
+          NEEDS_NDK="false"
+          NDK_VERSION=""
+          WRAPPER_PATH=""
+          WRAPPER_TARGET_VERSION=""
+          while IFS='=' read -r key value; do
+            case "$key" in
+              gradle_version) GRADLE_VERSION="$value" ;;
+              jdk_version) JDK_VERSION="$value" ;;
+              compile_sdk) COMPILE_SDK="$value" ;;
+              needs_ndk) NEEDS_NDK="$value" ;;
+              ndk_version) NDK_VERSION="$value" ;;
+              wrapper_path) WRAPPER_PATH="$value" ;;
+              wrapper_target_version) WRAPPER_TARGET_VERSION="$value" ;;
+            esac
+          done < "$GITHUB_OUTPUT"
+
+          # Select the JDK chosen by the project detector. These JDKs are
+          # preinstalled on Codemagic's current macOS build images.
+          case "$JDK_VERSION" in
+            8|11|17) ;;
+            *) echo "ERROR: Unsupported detected JDK version: $JDK_VERSION"; exit 1 ;;
+          esac
+          JAVA_HOME_CANDIDATE="/Library/Java/JavaVirtualMachines/zulu-${JDK_VERSION}.jdk/Contents/Home"
+          if [ ! -x "$JAVA_HOME_CANDIDATE/bin/java" ]; then
+            JAVA_HOME_CANDIDATE="$(/usr/libexec/java_home -v "$JDK_VERSION" 2>/dev/null || true)"
+          fi
+          if [ -z "$JAVA_HOME_CANDIDATE" ] || [ ! -x "$JAVA_HOME_CANDIDATE/bin/java" ]; then
+            echo "ERROR: JDK $JDK_VERSION is not installed on this Codemagic image."
+            exit 1
+          fi
+          export JAVA_HOME="$JAVA_HOME_CANDIDATE"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "Selected JDK: $JDK_VERSION"
+          java -version
+
+          # The generated WebView template uses compileSdk 35.
+          if [ "$PROJECT_TYPE" = "web" ] || [ "$PROJECT_TYPE" = "web-url" ]; then
+            COMPILE_SDK="${COMPILE_SDK:-35}"
+          fi
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: Android sdkmanager was not found under $ANDROID_SDK_ROOT."
+            exit 1
+          fi
+
+          # Accept installed Android SDK licenses and add only missing packages.
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          if [ -n "$COMPILE_SDK" ] && [ ! -d "$ANDROID_SDK_ROOT/platforms/android-$COMPILE_SDK" ]; then
+            echo "Installing Android platform android-$COMPILE_SDK"
+            "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platforms;android-$COMPILE_SDK"
+          fi
+          if [ "$NEEDS_NDK" = "true" ]; then
+            if [ -z "$NDK_VERSION" ]; then
+              echo "ERROR: Native C/C++ code was detected but no NDK version was selected."
+              exit 1
+            fi
+            if [ ! -d "$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" ]; then
+              echo "Installing Android NDK $NDK_VERSION"
+              "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "ndk;$NDK_VERSION"
+            fi
+            if [ ! -d "$ANDROID_SDK_ROOT/cmake/3.22.1" ]; then
+              "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "cmake;3.22.1"
+            fi
+          fi
+
+          # Use the detected Gradle version when a project has no usable wrapper.
+          case "$PROJECT_TYPE" in
+            android) GRADLE_PROJECT_ROOT="$PROJECT_DIR" ;;
+            flutter|capacitor|react-native) GRADLE_PROJECT_ROOT="$PROJECT_DIR/android" ;;
+            cordova) GRADLE_PROJECT_ROOT="$PROJECT_DIR/platforms/android" ;;
+            web|web-url) GRADLE_PROJECT_ROOT="" ;;
+            *) GRADLE_PROJECT_ROOT="" ;;
+          esac
+          HAS_WRAPPER="false"
+          if [ -n "$GRADLE_PROJECT_ROOT" ] && \
+             [ -x "$GRADLE_PROJECT_ROOT/gradlew" ] && \
+             [ -f "$GRADLE_PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar" ]; then
+            HAS_WRAPPER="true"
+          fi
+          if [ "$HAS_WRAPPER" != "true" ]; then
+            GRADLE_HOME_BUILDAPK="$HOME/.gradle/buildapk/gradle-$GRADLE_VERSION"
+            if [ ! -x "$GRADLE_HOME_BUILDAPK/bin/gradle" ]; then
+              mkdir -p "$HOME/.gradle/buildapk"
+              GRADLE_ZIP="$RUNNER_TEMP/gradle-$GRADLE_VERSION-bin.zip"
+              echo "Installing Gradle $GRADLE_VERSION (no complete project wrapper found)"
+              curl -fsSL --retry 3 --connect-timeout 20 \
+                "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
+                -o "$GRADLE_ZIP"
+              unzip -q -o "$GRADLE_ZIP" -d "$HOME/.gradle/buildapk"
+            fi
+            export PATH="$GRADLE_HOME_BUILDAPK/bin:$PATH"
+          fi
+
+          # Repair only the temporary extracted workspace, never the source ZIP.
+          export GITHUB_OUTPUT="$STATE_DIR/self-heal-outputs"
+          : > "$GITHUB_OUTPUT"
+          python3 scripts/self-heal.py
+
+          # Run the existing bounded build + optional AI repair pipeline.
+          # AI repair defaults to disabled; enable it only when you have added
+          # a provider key as a Secret in Codemagic (never commit API keys).
+          export BUILD_OUTCOME="failure"
+          finish_build() {
+            build_status=$?
+            trap - EXIT
+            if [ "$build_status" -ne 0 ]; then
+              export BUILD_OUTCOME="failure"
+              python3 scripts/diagnose-build.py || true
+            fi
+            if [ -f "$GITHUB_STEP_SUMMARY" ]; then
+              echo ""
+              echo "===== Build summary ====="
+              cat "$GITHUB_STEP_SUMMARY"
+            fi
+            exit "$build_status"
+          }
+          trap finish_build EXIT
+
+          export GITHUB_OUTPUT="$STATE_DIR/build-outputs"
+          python3 scripts/auto-repair.py
+          export BUILD_OUTCOME="success"
+          python3 scripts/diagnose-build.py || true
+
+    artifacts:
+      - output/*.apk
+      - output/*.log
+      - output/build-diagnosis.md
