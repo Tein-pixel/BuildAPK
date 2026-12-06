@@ -1,0 +1,136 @@
+name: Zero Floating - Isolated Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "build-jobs/zero-floating/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zero-floating-isolated-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Zero Floating Debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate existing BuildAPK build helpers
+        run: |
+          python3 -m py_compile scripts/prepare-project.py scripts/detect-toolchain.py scripts/self-heal.py
+          bash -n scripts/build-apk.sh
+
+      - name: Extract the Zero Floating source ZIP
+        id: prepare
+        env:
+          SOURCE_PATH: incoming/zero-floating-fixed.zip
+          REQUESTED_PROJECT_TYPE: android
+        run: python3 scripts/prepare-project.py
+
+      - name: Detect Gradle, AGP, JDK and Android SDK requirements
+        id: toolchain
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: android
+        run: python3 scripts/detect-toolchain.py
+
+      - name: Set up Java 17 for Android SDK tools
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+          accept-android-sdk-licenses: "true"
+
+      - name: Install project-specific Android SDK and NDK packages
+        env:
+          COMPILE_SDK: ${{ steps.toolchain.outputs.compile_sdk }}
+          NEEDS_NDK: ${{ steps.toolchain.outputs.needs_ndk }}
+          NDK_VERSION: ${{ steps.toolchain.outputs.ndk_version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -n "$COMPILE_SDK" && ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ]]; then
+            sdkmanager "platforms;android-$COMPILE_SDK"
+          fi
+          if [[ "$COMPILE_SDK" =~ ^[0-9]+$ ]] && (( COMPILE_SDK >= 36 )); then
+            sdkmanager "build-tools;36.0.0"
+          fi
+          if [[ "$NEEDS_NDK" == "true" ]]; then
+            [[ -n "$NDK_VERSION" ]] || { echo "::error::NDK version was not detected."; exit 1; }
+            if [[ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]]; then
+              sdkmanager "ndk;$NDK_VERSION"
+            fi
+            if [[ ! -d "$ANDROID_HOME/cmake/3.22.1" ]]; then
+              sdkmanager "cmake;3.22.1"
+            fi
+          fi
+
+      - name: Set up the project's required JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ steps.toolchain.outputs.jdk_version }}
+
+      - name: Install the detected Gradle version without cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ steps.toolchain.outputs.gradle_version }}
+          cache-disabled: true
+
+      - name: Apply temporary workspace-only Android setup
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: android
+          WRAPPER_PATH: ${{ steps.toolchain.outputs.wrapper_path }}
+          WRAPPER_TARGET_VERSION: ${{ steps.toolchain.outputs.wrapper_target_version }}
+        run: python3 scripts/self-heal.py
+
+      - name: Build Zero Floating Debug APK
+        id: build_apk
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          PROJECT_TYPE: android
+          BUILD_MODE: debug
+          APP_NAME: Zero Floating
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p output
+          bash scripts/build-apk.sh 2>&1 | tee output/zero-floating-build.log
+
+      - name: Upload Zero Floating APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Zero-Floating-APK-${{ github.run_number }}-${{ github.run_attempt }}
+          path: output/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Zero-Floating-Build-Log-${{ github.run_number }}-${{ github.run_attempt }}
+          path: output/*.log
+          if-no-files-found: ignore
+          retention-days: 7
