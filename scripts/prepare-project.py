@@ -2,6 +2,8 @@
 """Safely unpack an optional ZIP and identify a supported Android project."""
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import shutil
@@ -152,9 +154,35 @@ def main() -> None:
     if WEB_URL and REQUESTED_TYPE == "web-url":
         project_dir = None
     elif SOURCE_PATH:
-        source = (WORKSPACE / SOURCE_PATH).resolve()
-        if not is_inside(source, WORKSPACE):
-            fail("project_path harus berada di dalam repository.")
+        # Support large source archives stored as ordered Base64 parts.
+        # The normal incoming ZIP trigger remains a tiny valid ZIP; the
+        # reconstructed payload lives only in RUNNER_TEMP and is never committed.
+        chunk_dir = WORKSPACE / "incoming" / "ai-floating-parts" if SOURCE_PATH == "incoming" else None
+        source = None
+        if chunk_dir and chunk_dir.is_dir():
+            chunks = sorted(chunk_dir.glob("part-*.b64"))
+            if chunks:
+                reconstructed = RUNNER_TEMP / "ai-floating-preserved-source.zip"
+                reconstructed.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with reconstructed.open("wb") as archive_out:
+                        for chunk in chunks:
+                            encoded = chunk.read_text(encoding="ascii").strip()
+                            if not encoded:
+                                fail(f"Bagian ZIP kosong: {chunk.name}")
+                            archive_out.write(base64.b64decode(encoded, validate=True))
+                    with zipfile.ZipFile(reconstructed) as archive_check:
+                        bad_member = archive_check.testzip()
+                        if bad_member:
+                            fail(f"ZIP hasil rekonstruksi rusak pada file: {bad_member}")
+                except (OSError, UnicodeError, binascii.Error, zipfile.BadZipFile) as exc:
+                    fail(f"Gagal merekonstruksi ZIP dari bagian Base64: {exc}")
+                source = reconstructed
+
+        if source is None:
+            source = (WORKSPACE / SOURCE_PATH).resolve()
+            if not is_inside(source, WORKSPACE):
+                fail("project_path harus berada di dalam repository.")
         if source.is_dir():
             zip_files = sorted(source.rglob("*.zip"))
             zip_files = [p for p in zip_files if p.is_file() and not any(part in {".git", "node_modules"} for part in p.parts)]
