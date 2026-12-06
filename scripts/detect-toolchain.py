@@ -104,13 +104,18 @@ def find_wrapper_version(root: Path) -> tuple[str, Path | None]:
 
 def find_compile_sdk(contents: list[str]) -> str:
     values: list[int] = []
-    pattern = re.compile(r"\bcompileSdk(?:Version)?\s*(?:=\s*)?(?:\(?\s*)?['\"]?(\d{2,3})", re.IGNORECASE)
+    patterns = [
+        re.compile(r"\bcompileSdk(?:Version)?\s*(?:=\s*)?(?:\(?\s*)?['\"]?(\d{2,3})", re.IGNORECASE),
+        # AGP 9+ supports the typed DSL: compileSdk { version = release(36) { ... } }
+        re.compile(r"\bcompileSdk\s*\{[\s\S]{0,1500}?\brelease\s*\(\s*(\d{2,3})\s*\)", re.IGNORECASE),
+    ]
     for content in contents:
-        for match in pattern.finditer(content):
-            try:
-                values.append(int(match.group(1)))
-            except ValueError:
-                pass
+        for pattern in patterns:
+            for match in pattern.finditer(content):
+                try:
+                    values.append(int(match.group(1)))
+                except ValueError:
+                    pass
     return str(max(values)) if values else ""
 
 def find_ndk_version(contents: list[str]) -> str:
