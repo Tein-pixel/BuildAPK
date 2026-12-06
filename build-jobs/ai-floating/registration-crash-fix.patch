@@ -558,3 +558,61 @@
          SplashScreen(container = container, onFinished = { splashCompleted = true })
          return
      }
+--- a/app/src/main/java/com/example/ai/AiOrchestrator.kt
++++ b/app/src/main/java/com/example/ai/AiOrchestrator.kt
+@@ -8,6 +8,7 @@
+ import com.example.domain.model.ChatMessage
+ import com.example.ocr.OcrEngine
+ import com.google.firebase.Firebase
++import com.google.firebase.FirebaseApp
+ import com.google.firebase.ai.GenerativeModel
+ import com.google.firebase.ai.ai
+ import com.google.firebase.ai.type.content
+@@ -23,22 +24,31 @@
+     private val externalAiClient: ExternalAiApiClient = ExternalAiApiClient(),
+     private val ocrEngine: OcrEngine = OcrEngine()
+ ) {
+-    private val flashModel by lazy {
+-        Firebase.ai.generativeModel("gemini-3.8-flash")
+-    }
+-
+-    private val flashLiteModel by lazy {
+-        Firebase.ai.generativeModel("gemini-3.5-flash-lite")
+-    }
+-
+-    private val argonModel by lazy {
+-        Firebase.ai.generativeModel("gemini-4-argon")
+-    }
+-
+-    private fun resolveGeminiModel(modelName: String): GenerativeModel = when (modelName) {
+-        "gemini-3.5-flash-lite" -> flashLiteModel
+-        "gemini-4-argon" -> argonModel
+-        else -> flashModel
++    private val flashModel by lazy { createFirebaseModel("gemini-3.8-flash") }
++    private val flashLiteModel by lazy { createFirebaseModel("gemini-3.5-flash-lite") }
++    private val argonModel by lazy { createFirebaseModel("gemini-4-argon") }
++
++    private fun createFirebaseModel(modelName: String): GenerativeModel? {
++        return try {
++            // Firebase AI is optional for local accounts and builds without google-services.json.
++            FirebaseApp.getInstance()
++            Firebase.ai.generativeModel(modelName)
++        } catch (error: Exception) {
++            Log.w(TAG, "Firebase AI model $modelName is unavailable; configure Firebase before using Gemini.", error)
++            null
++        }
++    }
++
++    private fun resolveGeminiModel(modelName: String): GenerativeModel {
++        val model = when (modelName) {
++            "gemini-3.5-flash-lite" -> flashLiteModel
++            "gemini-4-argon" -> argonModel
++            else -> flashModel
++        }
++        return model ?: throw IllegalStateException(
++            "Gemini belum tersedia karena konfigurasi Firebase belum dipasang pada aplikasi ini. " +
++                "Gunakan provider lain atau tambahkan google-services.json yang sesuai."
++        )
+     }
+ 
+     fun streamChatReply(
