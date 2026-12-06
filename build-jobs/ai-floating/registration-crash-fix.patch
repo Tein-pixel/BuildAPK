@@ -197,11 +197,11 @@
                  onAuthError("Tipe kredensial tidak dikenali.")
 @@ -143,7 +168,8 @@
              } catch (e: Exception) {
-                 Log.w(AUTH_TAG, "Failed to clear credential state: \${e.message}")
+                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
              } finally {
 -                Firebase.auth.signOut()
 +                runCatching { FirebaseAuth.getInstance().signOut() }
-+                    .onFailure { Log.w(AUTH_TAG, "Firebase sign-out skipped: \${it.message}") }
++                    .onFailure { Log.w(AUTH_TAG, "Firebase sign-out skipped: ${it.message}") }
                  onSignOutComplete()
              }
          }
