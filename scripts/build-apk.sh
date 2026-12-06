@@ -22,8 +22,8 @@ OUTPUT_DIR="${GITHUB_WORKSPACE:-$PWD}/output"
 # The marker makes this idempotent when AI Auto Repair retries the build.
 if [[ "$PROJECT_TYPE" == "android" ]] && [[ -f "$PROJECT_DIR/app/build.gradle.kts" ]] && \
    grep -Fq 'applicationId = "com.aistudio.floatingbubbleai.ynzxkv"' "$PROJECT_DIR/app/build.gradle.kts"; then
-  FIX_MARKER="$PROJECT_DIR/app/src/main/java/com/example/core/di/AppContainer.kt"
-  if [[ -f "$FIX_MARKER" ]] && ! grep -Fq 'configuredFirebaseApp' "$FIX_MARKER"; then
+  FIX_MARKER="$PROJECT_DIR/app/src/main/java/com/example/ai/AiOrchestrator.kt"
+  if [[ -f "$FIX_MARKER" ]] && ! grep -Fq 'createFirebaseModel' "$FIX_MARKER"; then
     FIX_PATCH="$GITHUB_WORKSPACE/build-jobs/ai-floating/registration-crash-fix.patch"
     [[ -s "$FIX_PATCH" ]] || die "Patch registrasi lokal tidak ditemukan: $FIX_PATCH"
     command -v patch >/dev/null 2>&1 || die "Perintah patch tidak tersedia di runner."
